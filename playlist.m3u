@@ -1,22 +1,12 @@
 #EXTM3U
 #EXTINF:-1 tvg-name="凤凰中文台" group-title="凤凰卫视",凤凰中文台
-http://cc.123.rr.kg/163189/fhzw
+https://7612-5516-affc-d88b.kylintv.tv/live/pxinhd_iphone.m3u8
 #EXTINF:-1 tvg-name="凤凰中文台 备用1" group-title="凤凰卫视",凤凰中文台 备用1
-https://cdn.qd.je/163189.php?id=fhzw
-#EXTINF:-1 tvg-name="凤凰中文台 备用2" group-title="凤凰卫视",凤凰中文台 备用2
-https://cdn6.cc.cd/163189/fhzw
+http://183.239.108.37:1698/hls/96/index.m3u8
 #EXTINF:-1 tvg-name="凤凰香港台" group-title="凤凰卫视",凤凰香港台
 http://43.152.224.209/qctv.fengshows.cn/live/0701phk72.m3u8
 #EXTINF:-1 tvg-name="凤凰香港台 备用1" group-title="凤凰卫视",凤凰香港台 备用1
 http://43.152.224.209/qctv.fengshows.cn/live/0701phk72.flv
-#EXTINF:-1 tvg-name="凤凰香港台 备用2" group-title="凤凰卫视",凤凰香港台 备用2
-http://r.jdshipin.com/yDoTN
-#EXTINF:-1 tvg-name="凤凰资讯台" group-title="凤凰卫视",凤凰资讯台
-http://cc.123.rr.kg/163189/fhzx
-#EXTINF:-1 tvg-name="凤凰资讯台 备用1" group-title="凤凰卫视",凤凰资讯台 备用1
-https://cdn.qd.je/163189/fhzx
-#EXTINF:-1 tvg-name="凤凰资讯台 备用2" group-title="凤凰卫视",凤凰资讯台 备用2
-https://cdn6.cc.cd/163189/fhzx
 #EXTINF:-1 tvg-name="TVBS新闻台" group-title="台湾新闻台",TVBS新闻台
 http://61.221.215.25:8800/hls/9/index.m3u8
 #EXTINF:-1 tvg-name="TVBS新闻台 备用1" group-title="台湾新闻台",TVBS新闻台 备用1
@@ -31,6 +21,10 @@ http://31.43.191.125:8080/restream/restream/34905
 https://hls-gateway.vpstv.net/streams/476987.m3u8
 #EXTINF:-1 tvg-name="东森综合台 备用1" group-title="台湾综合台",东森综合台 备用1
 http://31.43.191.125:8080/restream/restream/34902
+#EXTINF:-1 tvg-name="凤凰资讯台" group-title="凤凰卫视",凤凰资讯台
+http://php.17186.eu.org/phtv/fhzx.m3u8
+#EXTINF:-1 tvg-name="凤凰资讯台 备用1" group-title="凤凰卫视",凤凰资讯台 备用1
+http://43.152.224.209/qctv.fengshows.cn/live/0701pin72.flv
 #EXTINF:-1 tvg-name="CCTV-1" group-title="CCTV",CCTV-1
 http://107.150.60.122/live/cctv1hd.m3u8
 #EXTINF:-1 tvg-name="CCTV-1 备用1" group-title="CCTV",CCTV-1 备用1
