@@ -1,0 +1,187 @@
+#EXTM3U
+#EXTINF:-1 tvg-name="凤凰中文台" group-title="凤凰卫视",凤凰中文台
+http://cc.123.rr.kg/163189/fhzw
+#EXTINF:-1 tvg-name="凤凰中文台 备用1" group-title="凤凰卫视",凤凰中文台 备用1
+https://cdn.qd.je/163189.php?id=fhzw
+#EXTINF:-1 tvg-name="凤凰中文台 备用2" group-title="凤凰卫视",凤凰中文台 备用2
+https://cdn6.cc.cd/163189/fhzw
+#EXTINF:-1 tvg-name="凤凰香港台" group-title="凤凰卫视",凤凰香港台
+http://43.152.224.209/qctv.fengshows.cn/live/0701phk72.m3u8
+#EXTINF:-1 tvg-name="凤凰香港台 备用1" group-title="凤凰卫视",凤凰香港台 备用1
+http://43.152.224.209/qctv.fengshows.cn/live/0701phk72.flv
+#EXTINF:-1 tvg-name="凤凰香港台 备用2" group-title="凤凰卫视",凤凰香港台 备用2
+http://r.jdshipin.com/yDoTN
+#EXTINF:-1 tvg-name="凤凰资讯台" group-title="凤凰卫视",凤凰资讯台
+http://cc.123.rr.kg/163189/fhzx
+#EXTINF:-1 tvg-name="凤凰资讯台 备用1" group-title="凤凰卫视",凤凰资讯台 备用1
+https://cdn.qd.je/163189/fhzx
+#EXTINF:-1 tvg-name="凤凰资讯台 备用2" group-title="凤凰卫视",凤凰资讯台 备用2
+https://cdn6.cc.cd/163189/fhzx
+#EXTINF:-1 tvg-name="TVBS新闻台" group-title="台湾新闻台",TVBS新闻台
+http://61.221.215.25:8800/hls/9/index.m3u8
+#EXTINF:-1 tvg-name="TVBS新闻台 备用1" group-title="台湾新闻台",TVBS新闻台 备用1
+http://38.64.72.148/hls/modn/list/4027/playlist.m3u8
+#EXTINF:-1 tvg-name="东森新闻台" group-title="台湾新闻台",东森新闻台
+http://seb.sason.top/sc/dsxw_fhd.m3u8
+#EXTINF:-1 tvg-name="东森新闻台 备用1" group-title="台湾新闻台",东森新闻台 备用1
+https://tv.iill.top/litv/4gtv-4gtv152
+#EXTINF:-1 tvg-name="东森新闻台 备用2" group-title="台湾新闻台",东森新闻台 备用2
+http://31.43.191.125:8080/restream/restream/34905
+#EXTINF:-1 tvg-name="东森综合台" group-title="台湾综合台",东森综合台
+https://hls-gateway.vpstv.net/streams/476987.m3u8
+#EXTINF:-1 tvg-name="东森综合台 备用1" group-title="台湾综合台",东森综合台 备用1
+http://31.43.191.125:8080/restream/restream/34902
+#EXTINF:-1 tvg-name="CCTV-1" group-title="CCTV",CCTV-1
+http://107.150.60.122/live/cctv1hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-1 备用1" group-title="CCTV",CCTV-1 备用1
+http://74.91.26.218:82/live/cctv1hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-2" group-title="CCTV",CCTV-2
+http://173.208.212.130:8181/1080p/cctv2.m3u8
+#EXTINF:-1 tvg-name="CCTV-2 备用1" group-title="CCTV",CCTV-2 备用1
+http://192.151.150.154/live/cctv2hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-2 备用2" group-title="CCTV",CCTV-2 备用2
+http://204.12.221.218:8181/3m1080p/cctv2.m3u8
+#EXTINF:-1 tvg-name="CCTV-3（1080P）" group-title="CCTV",CCTV-3（1080P）
+http://69.30.245.50/live/cctv3.m3u8
+#EXTINF:-1 tvg-name="CCTV-3" group-title="CCTV",CCTV-3
+http://74.91.26.218:82/live/cctv3hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-3 备用1" group-title="CCTV",CCTV-3 备用1
+http://107.150.60.122/live/cctv3hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-4（1080P）" group-title="CCTV",CCTV-4（1080P）
+http://107.150.60.122/live/cctv4hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-4" group-title="CCTV",CCTV-4
+http://173.208.234.146/live/cctv4.m3u8
+#EXTINF:-1 tvg-name="CCTV-4 备用1" group-title="CCTV",CCTV-4 备用1
+http://173.208.212.130:8181/720p/cctv4.m3u8
+#EXTINF:-1 tvg-name="CCTV-5" group-title="CCTV",CCTV-5
+http://173.208.234.146/live/cctv5p.m3u8
+#EXTINF:-1 tvg-name="CCTV-5 备用1" group-title="CCTV",CCTV-5 备用1
+http://107.150.60.122/live/cctv5hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-5 备用2" group-title="CCTV",CCTV-5 备用2
+http://173.208.234.146/live/cctv5.m3u8
+#EXTINF:-1 tvg-name="CCTV-6（1080P）" group-title="CCTV",CCTV-6（1080P）
+http://107.150.60.122/live/cctv6hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-6" group-title="CCTV",CCTV-6
+http://192.151.150.154/live/cctv6hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-6 备用1" group-title="CCTV",CCTV-6 备用1
+http://173.208.234.146/live/cctv6.m3u8
+#EXTINF:-1 tvg-name="CCTV-7" group-title="CCTV",CCTV-7
+http://74.91.26.218:82/live/cctv7hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-7 备用1" group-title="CCTV",CCTV-7 备用1
+http://192.151.150.154/live/cctv7hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-7 备用2" group-title="CCTV",CCTV-7 备用2
+http://107.150.60.122/live/cctv7hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-8（1080P）" group-title="CCTV",CCTV-8（1080P）
+http://107.150.52.50:82/live/cctv8k.m3u8
+#EXTINF:-1 tvg-name="CCTV-8" group-title="CCTV",CCTV-8
+http://107.150.60.122/live/cctv8hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-8 备用1" group-title="CCTV",CCTV-8 备用1
+http://192.151.150.154/live/cctv8hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-9" group-title="CCTV",CCTV-9
+http://192.151.150.154/live/cctv9hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-9 备用1" group-title="CCTV",CCTV-9 备用1
+http://107.150.60.122/live/cctv9hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-9 备用2" group-title="CCTV",CCTV-9 备用2
+http://74.91.26.218:82/live/cctv9hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-10" group-title="CCTV",CCTV-10
+http://107.150.60.122/live/cctv10hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-10 备用1" group-title="CCTV",CCTV-10 备用1
+http://74.91.26.218:82/live/cctv10hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-10 备用2" group-title="CCTV",CCTV-10 备用2
+http://192.151.150.154/live/cctv10hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-11" group-title="CCTV",CCTV-11
+http://74.91.26.218:82/live/cctv11hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-11 备用1" group-title="CCTV",CCTV-11 备用1
+http://107.150.60.122/live/cctv11hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-11 备用2" group-title="CCTV",CCTV-11 备用2
+http://192.151.150.154/live/cctv11hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-12" group-title="CCTV",CCTV-12
+http://74.91.26.218:82/live/cctv12hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-12 备用1" group-title="CCTV",CCTV-12 备用1
+http://107.150.60.122/live/cctv12hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-12 备用2" group-title="CCTV",CCTV-12 备用2
+http://173.208.234.146/live/cctv12.m3u8
+#EXTINF:-1 tvg-name="CCTV-13（1080P）" group-title="CCTV",CCTV-13（1080P）
+http://63.141.230.178:82/gslb/zbdq5.m3u8?id=cctv13hd
+#EXTINF:-1 tvg-name="CCTV-13" group-title="CCTV",CCTV-13
+http://74.91.26.218:82/live/cctv13hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-13 备用1" group-title="CCTV",CCTV-13 备用1
+http://107.150.60.122/live/cctv13hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-14" group-title="CCTV",CCTV-14
+http://74.91.26.218:82/live/cctv14hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-14 备用1" group-title="CCTV",CCTV-14 备用1
+http://192.151.150.154/live/cctv14hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-14 备用2" group-title="CCTV",CCTV-14 备用2
+http://173.208.234.146/live/cctv14.m3u8
+#EXTINF:-1 tvg-name="CCTV-15（1080P）" group-title="CCTV",CCTV-15（1080P）
+http://107.150.60.122/live/cctv15hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-15" group-title="CCTV",CCTV-15
+http://173.208.234.146/live/cctv15.m3u8
+#EXTINF:-1 tvg-name="CCTV-15 备用1" group-title="CCTV",CCTV-15 备用1
+http://74.91.26.218:82/live/cctv15hd.m3u8
+#EXTINF:-1 tvg-name="彭博 Bloomberg TV" group-title="国际新闻台",彭博 Bloomberg TV
+http://23.237.104.106:8080/USA_BLOOMBERG/index.m3u8
+#EXTINF:-1 tvg-name="彭博 Bloomberg TV 备用1" group-title="国际新闻台",彭博 Bloomberg TV 备用1
+https://bloomberg.com/media-manifest/streams/asia.m3u8
+#EXTINF:-1 tvg-name="BBC News" group-title="国际新闻台",BBC News
+https://n-5-1.eu.cdn-redge.media/livehls/oeu/mt/live/bbc_news/live.livx/playlist.m3u8
+#EXTINF:-1 tvg-name="BBC News 备用1" group-title="国际新闻台",BBC News 备用1
+https://mumbai-edge.smartplaytv.in/BBCNews/index.m3u8
+#EXTINF:-1 tvg-name="BBC News 备用2" group-title="国际新闻台",BBC News 备用2
+http://88.212.7.14/live/test_bbc_eartch_hevc/playlist.m3u8
+#EXTINF:-1 tvg-name="CNN International（1080P）" group-title="国际新闻台",CNN International（1080P）
+http://1tv41.icu:8080/darriusthomas115@gmail.com/darriusthomas115@2025/1817
+#EXTINF:-1 tvg-name="CNN International 备用1" group-title="国际新闻台",CNN International 备用1
+http://primep2.tv:826/live/SourPatchKid/nlnE4DVQUs/105877.ts
+#EXTINF:-1 tvg-name="CNN International 备用2" group-title="国际新闻台",CNN International 备用2
+http://hostengine.live:25461/RayMcDatt56/Uld2rukiJBuCd5GC/56588
+#EXTINF:-1 tvg-name="NHK World Japan" group-title="国际新闻台",NHK World Japan
+https://media-tyo.hls.nhkworld.jp/hls/wp/live/master.m3u8
+#EXTINF:-1 tvg-name="NHK World Japan 备用1" group-title="国际新闻台",NHK World Japan 备用1
+https://cdn.pishow.tv/ott/live/455/master.m3u8
+#EXTINF:-1 tvg-name="NHK World Japan 备用2" group-title="国际新闻台",NHK World Japan 备用2
+https://media-osa.hls.nhkworld.jp/hls/w/live/master.m3u8
+#EXTINF:-1 tvg-name="半岛电视台 Al Jazeera" group-title="国际新闻台",半岛电视台 Al Jazeera
+http://live-hls-web-aja.getaj.net/AJA/02.m3u8
+#EXTINF:-1 tvg-name="半岛电视台 Al Jazeera 备用1" group-title="国际新闻台",半岛电视台 Al Jazeera 备用1
+http://live-hls-web-aja.getaj.net/AJA/02.m3u8?zshijd
+#EXTINF:-1 tvg-name="France 24 English" group-title="国际新闻台",France 24 English
+https://live.france24.com/hls/live/2037218-b/F24_EN_HI_HLS/master_5000.m3u8
+#EXTINF:-1 tvg-name="Sky News" group-title="国际新闻台",Sky News
+https://linear021-gb-hls1-prd-ak.cdn.skycdp.com/Content/HLS_001_hd/Live/channel(skynews)/index_mob.m3u8
+#EXTINF:-1 tvg-name="Sky News 备用1" group-title="国际新闻台",Sky News 备用1
+https://i.mjh.nz/SamsungTVPlus/USBB52000022Q.m3u8
+#EXTINF:-1 tvg-name="CNBC 欧洲版" group-title="国际新闻台",CNBC 欧洲版
+https://r.eu.cdn-redge.media/livehls/oeu/mt/live/cnbc_europe/live.livx/playlist.m3u8
+#EXTINF:-1 tvg-name="CNBC 欧洲版 备用1" group-title="国际新闻台",CNBC 欧洲版 备用1
+https://amg01079-nbcuuk-amg01079c2-lg-gb-2030.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 tvg-name="CNBC 欧洲版 备用2" group-title="国际新闻台",CNBC 欧洲版 备用2
+https://amg01079-nbcuuk-amg01079c1-samsung-es-1261.playouts.now.amagi.tv/playlist/amg01079-nbcuukfast-cnbcpe-samsung-es/playlist.m3u8
+#EXTINF:-1 tvg-name="CNBC 亚洲版" group-title="国际新闻台",CNBC 亚洲版
+https://freem3u.xyz/api/live/play.m3u8?vid=9855
+#EXTINF:-1 tvg-name="CNBC 印尼版" group-title="国际新闻台",CNBC 印尼版
+https://live.cnbcindonesia.com/livecnbc/smil:cnbctv.smil/playlist.m3u8
+#EXTINF:-1 tvg-name="CNA 新加坡亚洲新闻台" group-title="国际新闻台",CNA 新加坡亚洲新闻台
+https://d2e1asnsl7br7b.cloudfront.net/7782e205e72f43aeb4a48ec97f66ebbe/index.m3u8
+#EXTINF:-1 tvg-name="CNA 新加坡亚洲新闻台 备用1" group-title="国际新闻台",CNA 新加坡亚洲新闻台 备用1
+https://live1.mediadesk.al/cnatvlive.m3u8
+#EXTINF:-1 tvg-name="CNA 新加坡亚洲新闻台 备用2" group-title="国际新闻台",CNA 新加坡亚洲新闻台 备用2
+https://mumt05.tangotv.in/87NeALx2CNA/index.m3u8
+#EXTINF:-1 tvg-name="第一财经" group-title="财经资讯",第一财经
+https://satellitepull.cnr.cn/live/wx32dycjgb/playlist.m3u8
+#EXTINF:-1 tvg-name="第一财经 备用1" group-title="财经资讯",第一财经 备用1
+http://a1live.livecdn.yicai.com/live/radio_tv.m3u8
+#EXTINF:-1 tvg-name="第一财经 备用2" group-title="财经资讯",第一财经 备用2
+https://zby.130519.xyz/PLTV/11/224/3221225737/index.m3u8
+#EXTINF:-1 tvg-name="东森财经新闻台" group-title="财经资讯",东森财经新闻台
+https://tv.iill.top/litv/4gtv-4gtv153
+#EXTINF:-1 tvg-name="东森财经新闻台 备用1" group-title="财经资讯",东森财经新闻台 备用1
+https://raw.githubusercontent.com/ChiSheng9/iptv/master/TV03.m3u8
+#EXTINF:-1 tvg-name="Yahoo Finance" group-title="财经资讯",Yahoo Finance
+https://d1ewctnvcwvvvu.cloudfront.net/playlist.m3u8
+#EXTINF:-1 tvg-name="Cheddar News" group-title="财经资讯",Cheddar News
+https://hls.livecdn.io/cheddar.com/cheddar/playlist.m3u8
+#EXTINF:-1 tvg-name="Fox Business" group-title="财经资讯",Fox Business
+https://247preview.foxbusiness.com/hls/live/2020026/fbnv3preview/primary.m3u8
+#EXTINF:-1 tvg-name="Fox Business 备用1" group-title="财经资讯",Fox Business 备用1
+https://tvsen6.aynaott.com/foxbusiness/index.m3u8
