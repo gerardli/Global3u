@@ -118,22 +118,26 @@ http://23.237.104.106:8080/USA_BLOOMBERG/index.m3u8
 #EXTINF:-1 tvg-name="彭博 Bloomberg TV 备用1" group-title="国际新闻台",彭博 Bloomberg TV 备用1
 https://bloomberg.com/media-manifest/streams/asia.m3u8
 #EXTINF:-1 tvg-name="BBC News" group-title="国际新闻台",BBC News
-https://n-5-1.eu.cdn-redge.media/livehls/oeu/mt/live/bbc_news/live.livx/playlist.m3u8
+https://vs-hls-push-ww-live.akamaized.net/x=4/i=urn:bbc:pips:service:bbc_news_channel_hd/t=3840/v=pv14/b=5070016/main.m3u8
 #EXTINF:-1 tvg-name="BBC News 备用1" group-title="国际新闻台",BBC News 备用1
-https://mumbai-edge.smartplaytv.in/BBCNews/index.m3u8
+https://n-5-1.eu.cdn-redge.media/livehls/oeu/mt/live/bbc_news/live.livx/playlist.m3u8
 #EXTINF:-1 tvg-name="BBC News 备用2" group-title="国际新闻台",BBC News 备用2
+https://mumbai-edge.smartplaytv.in/BBCNews/index.m3u8
+#EXTINF:-1 tvg-name="BBC News 备用3" group-title="国际新闻台",BBC News 备用3
 http://88.212.7.14/live/test_bbc_eartch_hevc/playlist.m3u8
-#EXTINF:-1 tvg-name="CNN International（1080P）" group-title="国际新闻台",CNN International（1080P）
-http://1tv41.icu:8080/darriusthomas115@gmail.com/darriusthomas115@2025/1817
+#EXTINF:-1 tvg-name="CNN International" group-title="国际新闻台",CNN International
+https://d3bp6dwmpbdajl.cloudfront.net/v1/master/3722c60a815c199d9c0ef36c5b73da68a62b09d1/cc-ury0meh5m4nzm/index.m3u8
 #EXTINF:-1 tvg-name="CNN International 备用1" group-title="国际新闻台",CNN International 备用1
 http://primep2.tv:826/live/SourPatchKid/nlnE4DVQUs/105877.ts
 #EXTINF:-1 tvg-name="CNN International 备用2" group-title="国际新闻台",CNN International 备用2
 http://hostengine.live:25461/RayMcDatt56/Uld2rukiJBuCd5GC/56588
 #EXTINF:-1 tvg-name="NHK World Japan" group-title="国际新闻台",NHK World Japan
-https://media-tyo.hls.nhkworld.jp/hls/wp/live/master.m3u8
+https://masterpl.hls.nhkworld.jp/hls/w/live/smarttv.m3u8
 #EXTINF:-1 tvg-name="NHK World Japan 备用1" group-title="国际新闻台",NHK World Japan 备用1
-https://cdn.pishow.tv/ott/live/455/master.m3u8
+https://media-tyo.hls.nhkworld.jp/hls/wp/live/master.m3u8
 #EXTINF:-1 tvg-name="NHK World Japan 备用2" group-title="国际新闻台",NHK World Japan 备用2
+https://cdn.pishow.tv/ott/live/455/master.m3u8
+#EXTINF:-1 tvg-name="NHK World Japan 备用3" group-title="国际新闻台",NHK World Japan 备用3
 https://media-osa.hls.nhkworld.jp/hls/w/live/master.m3u8
 #EXTINF:-1 tvg-name="半岛电视台 Al Jazeera" group-title="国际新闻台",半岛电视台 Al Jazeera
 http://live-hls-web-aja.getaj.net/AJA/02.m3u8
@@ -142,8 +146,10 @@ http://live-hls-web-aja.getaj.net/AJA/02.m3u8?zshijd
 #EXTINF:-1 tvg-name="France 24 English" group-title="国际新闻台",France 24 English
 https://live.france24.com/hls/live/2037218-b/F24_EN_HI_HLS/master_5000.m3u8
 #EXTINF:-1 tvg-name="Sky News" group-title="国际新闻台",Sky News
-https://linear021-gb-hls1-prd-ak.cdn.skycdp.com/Content/HLS_001_hd/Live/channel(skynews)/index_mob.m3u8
+https://d39chvnxm26pgp.cloudfront.net/v1/master/72588bff830dec7b26d7cbbf5f3c24928aec5c03/cc-sthen6ms4vxgv-stage/WNSFO/ABR.m3u8
 #EXTINF:-1 tvg-name="Sky News 备用1" group-title="国际新闻台",Sky News 备用1
+https://linear021-gb-hls1-prd-ak.cdn.skycdp.com/Content/HLS_001_hd/Live/channel(skynews)/index_mob.m3u8
+#EXTINF:-1 tvg-name="Sky News 备用2" group-title="国际新闻台",Sky News 备用2
 https://i.mjh.nz/SamsungTVPlus/USBB52000022Q.m3u8
 #EXTINF:-1 tvg-name="CNBC 欧洲版" group-title="国际新闻台",CNBC 欧洲版
 https://r.eu.cdn-redge.media/livehls/oeu/mt/live/cnbc_europe/live.livx/playlist.m3u8
