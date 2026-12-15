@@ -462,10 +462,13 @@ def decode(url, frame_dir=None, slug=None, *, images=None, require_full=False):
          "-t", str(TARGET_SECONDS), "-filter_complex",
          "[0:v]split[q][v];[q]scale=320:-2,blackdetect=d=1:pix_th=0.10,"
          "freezedetect=n=-60dB:d=3,nullsink;"
-         "[v]fps=1,scale=w=960:h=540:force_original_aspect_ratio=decrease:force_divisible_by=2[frames]",
+         # Sample at the start of each second. Nearest rounding needs the
+         # next half-second of input and can wait for EOF on a stalled video.
+         "[v]setpts=PTS-STARTPTS,fps=1:round=up,"
+         "scale=w=960:h=540:force_original_aspect_ratio=decrease:force_divisible_by=2[frames]",
          "-map", "[frames]", "-frames:v", str(TARGET_SECONDS),
          "-c:v", "mjpeg", "-threads:v", "1", "-q:v", "3", "-f", "image2pipe", "pipe:1",
-         "-map", "0:a?", "-af", "volumedetect", "-f", "null", "-"]
+         "-map", "0:a?", "-t", str(TARGET_SECONDS), "-af", "volumedetect", "-f", "null", "-"]
     )
     rc, payload, stderr, duration = run(command, DECODE_TIMEOUT)
     # FFmpeg's MJPEG encoder emits back-to-back JPEGs. Exclude truncated tails.
