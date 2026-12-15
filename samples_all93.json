@@ -1,0 +1,469 @@
+{
+ "samples": [
+  {
+   "channel": "凤凰中文台",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "凤凰中文台",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "凤凰香港台",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "凤凰香港台",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "TVBS新闻台",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "TVBS新闻台",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "东森新闻台",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "东森新闻台",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "东森新闻台",
+   "rank": 3,
+   "why": "full93"
+  },
+  {
+   "channel": "东森综合台",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "东森综合台",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "凤凰资讯台",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "凤凰资讯台",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-1",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-1",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-2",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-2",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-2",
+   "rank": 3,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-3",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-3",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-3",
+   "rank": 3,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-4",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-4",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-4",
+   "rank": 3,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-5",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-5",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-5",
+   "rank": 3,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-6",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-6",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-6",
+   "rank": 3,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-7",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-7",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-7",
+   "rank": 3,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-8",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-8",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-8",
+   "rank": 3,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-9",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-9",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-9",
+   "rank": 3,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-10",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-10",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-10",
+   "rank": 3,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-11",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-11",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-11",
+   "rank": 3,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-12",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-12",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-12",
+   "rank": 3,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-13",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-13",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-13",
+   "rank": 3,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-14",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-14",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-14",
+   "rank": 3,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-15",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-15",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "CCTV-15",
+   "rank": 3,
+   "why": "full93"
+  },
+  {
+   "channel": "彭博 Bloomberg TV",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "彭博 Bloomberg TV",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "BBC News",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "BBC News",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "BBC News",
+   "rank": 3,
+   "why": "full93"
+  },
+  {
+   "channel": "BBC News",
+   "rank": 4,
+   "why": "full93"
+  },
+  {
+   "channel": "CNN International",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "CNN International",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "CNN International",
+   "rank": 3,
+   "why": "full93"
+  },
+  {
+   "channel": "NHK World Japan",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "NHK World Japan",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "NHK World Japan",
+   "rank": 3,
+   "why": "full93"
+  },
+  {
+   "channel": "NHK World Japan",
+   "rank": 4,
+   "why": "full93"
+  },
+  {
+   "channel": "半岛电视台 Al Jazeera",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "半岛电视台 Al Jazeera",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "France 24 English",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "Sky News",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "Sky News",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "Sky News",
+   "rank": 3,
+   "why": "full93"
+  },
+  {
+   "channel": "CNBC 欧洲版",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "CNBC 欧洲版",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "CNBC 欧洲版",
+   "rank": 3,
+   "why": "full93"
+  },
+  {
+   "channel": "CNBC 亚洲版",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "CNBC 印尼版",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "CNA 新加坡亚洲新闻台",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "CNA 新加坡亚洲新闻台",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "CNA 新加坡亚洲新闻台",
+   "rank": 3,
+   "why": "full93"
+  },
+  {
+   "channel": "第一财经",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "第一财经",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "第一财经",
+   "rank": 3,
+   "why": "full93"
+  },
+  {
+   "channel": "东森财经新闻台",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "东森财经新闻台",
+   "rank": 2,
+   "why": "full93"
+  },
+  {
+   "channel": "Yahoo Finance",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "Cheddar News",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "Fox Business",
+   "rank": 1,
+   "why": "full93"
+  },
+  {
+   "channel": "Fox Business",
+   "rank": 2,
+   "why": "full93"
+  }
+ ]
+}

@@ -1,0 +1,16 @@
+{
+  "note": "11 representative lines: http/https, HLS/FLV, IP-host/domain-host, known-good and suspect samples. Not the full 93.",
+  "samples": [
+    {"channel":"凤凰香港台","rank":1,"why":"known-good user-verified, http IP-host HLS"},
+    {"channel":"凤凰资讯台","rank":2,"why":"FLV format, official-server backup"},
+    {"channel":"CCTV-1","rank":1,"why":"known-good, http IP-host, 1080p claim"},
+    {"channel":"TVBS新闻台","rank":1,"why":"known-good claim, Taiwan direct IP"},
+    {"channel":"彭博 Bloomberg TV","rank":2,"why":"official-domain https HLS"},
+    {"channel":"BBC News","rank":1,"why":"YueChan new primary, https Akamai, untested on TV"},
+    {"channel":"Sky News","rank":1,"why":"YueChan new primary, https CloudFront, untested on TV"},
+    {"channel":"Sky News","rank":2,"why":"official Sky CDN, suspected UK geo restriction"},
+    {"channel":"France 24 English","rank":1,"why":"single-line channel, official https"},
+    {"channel":"CNBC 印尼版","rank":1,"why":"single-line channel, official domain"},
+    {"channel":"第一财经","rank":1,"why":"content form never verified, cnr.cn domain"}
+  ]
+}
