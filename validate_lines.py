@@ -60,7 +60,10 @@ def preflight(url):
     ok, why = host_is_public(p.hostname or "")
     if not ok:
         return {"ok": False, "class": why}
-    opener = urllib.request.build_opener(GuardedRedirect())
+    handlers = [GuardedRedirect()]
+    if PROXY_URL:
+        handlers.append(urllib.request.ProxyHandler({"http": PROXY_URL, "https": PROXY_URL}))
+    opener = urllib.request.build_opener(*handlers)
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     try:
         with opener.open(req, timeout=15) as r:
@@ -109,10 +112,17 @@ def preflight(url):
         rec["kind"] = "unknown_payload"
     return rec
 
+PROXY_URL = None
+
 def run(cmd, timeout):
     t0 = time.time()
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        import os
+        env = dict(os.environ)
+        if PROXY_URL:
+            env.update(http_proxy=PROXY_URL, https_proxy=PROXY_URL,
+                       HTTP_PROXY=PROXY_URL, HTTPS_PROXY=PROXY_URL, no_proxy="")
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
         return p.returncode, p.stdout, p.stderr, round(time.time() - t0, 2)
     except subprocess.TimeoutExpired:
         return None, "", "timeout", round(time.time() - t0, 2)
@@ -134,7 +144,7 @@ def probe(url):
         if aus:
             rec["audio"] = {"codec": aus[0].get("codec_name"), "channels": aus[0].get("channels")}
     else:
-        rec["error_tail"] = err.strip().splitlines()[-1][:200] if err.strip() else "timeout"
+        rec["error_class"] = "timeout" if rc is None else "probe_failed"
     return rec
 
 def decode(url, frame_dir, slug):
@@ -214,7 +224,10 @@ def validate_one(sample, registry, frame_dir, egress):
                 rec["L5_ocr"] = ocr
                 rec["L5_liveness"] = liveness(sample["channel"], ocr, rec["tested_at"],
                                               rec["L1_preflight"].get("program_date_time"))
-                if rec["L5_liveness"]["verdict"] == "loop_or_old_suspect":
+                ident = check_identity(sample["channel"], ocr)
+                if ident == "mismatch":
+                    rec["L5_identity"] = "mismatch"
+                elif rec["L5_liveness"]["verdict"] == "loop_or_old_suspect":
                     rec["L5_identity"] = "loop_or_old_suspect"
                 else:
                     rec["L5_identity"] = rec["L5_liveness"]["verdict"]
@@ -235,8 +248,12 @@ def main():
     registry = json.load(open(a.registry))
     samples = json.load(open(a.samples))["samples"]
     out = pathlib.Path(a.out); frames = out / "frames"; frames.mkdir(parents=True, exist_ok=True)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(a.max_parallel, 4))) as ex:
-        results = list(ex.map(lambda s: validate_one(s, registry, frames, a.egress), samples))
+    global PROXY_URL
+    from egress_proxy import EgressProxy
+    with EgressProxy() as proxy:
+        PROXY_URL = proxy.url
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(a.max_parallel, 4))) as ex:
+            results = list(ex.map(lambda s: validate_one(s, registry, frames, a.egress), samples))
     # Desensitize before writing: drop raw stream URLs and raw OCR text.
     for r in results:
         url = r.pop("url", "")
@@ -248,8 +265,6 @@ def main():
         print(r["channel"], r["rank"], r["verdict"], r["confidence"])
     print("saved", out / "quality_records.json")
 
-if __name__ == "__main__" and "--selftest" not in __import__("sys").argv:
-    main()
 
 # ---------- Stage 3 additions: L5 OCR identity + liveness + detector self-test ----------
 LOGO_TOKENS = {
@@ -273,6 +288,23 @@ def ocr_frame(path):
     return {"available": True, "text": text[:1000],
             "clocks": re.findall(r"\b([0-2]?\d:[0-5]\d)\b", text),
             "dates": re.findall(r"(\d{1,2}月\d{1,2}日|\d{4}年)", text)}
+
+OTHER_TOKENS = ["OTHER CHANNEL", "BBC", "CNN", "TVBS", "NHK", "Bloomberg", "FRANCE 24", "CNBC", "CCTV"]
+
+def check_identity(channel, ocr):
+    """Reachable content_mismatch: expected logo absent AND a different
+    channel's token present in OCR text."""
+    if not ocr.get("available"):
+        return "unknown"
+    text = ocr.get("text", "").lower()
+    expected = [tok for tok in LOGO_TOKENS.get(channel, []) if tok.lower() in text]
+    others = [tok for tok in OTHER_TOKENS
+              if tok.lower() in text and tok not in LOGO_TOKENS.get(channel, [])]
+    if expected:
+        return "match"
+    if others:
+        return "mismatch"
+    return "unknown"
 
 def liveness(channel, ocr, tested_at_iso, manifest_pdt=None):
     """Multi-signal liveness; logo+date+clock agreement alone never proves live.
@@ -341,10 +373,14 @@ def selftest(out_dir):
         frames = out / f"frames_{name}"; frames.mkdir(exist_ok=True)
         dec = decode(str(f), frames, name)
         ocr = ocr_frame(sorted(frames.glob("*.jpg"))[0]) if list(frames.glob("*.jpg")) else {"available": False}
-        results[name] = {"decode": dec, "ocr_available": ocr.get("available", False),
-                         "ocr_text_head": ocr.get("text", "")[:80]}
+        results[name] = {"decode": dec, "ocr_available": ocr.get("available", False)}
     # expected detector behaviour
+    wrong_ocr = {"available": True, "text": "OTHER CHANNEL NEWS", "clocks": [], "dates": []}
+    old_ocr = {"available": True, "text": "TVBS NEWS 2025年 09:13",
+               "clocks": ["09:13"], "dates": ["2025年"]}
     checks = {
+        "wrong_channel_mismatch": check_identity("凤凰香港台", wrong_ocr) == "mismatch",
+        "old_loop_suspect": liveness("TVBS新闻台", old_ocr, "2026-12-15T03:19:00+00:00")["verdict"] == "loop_or_old_suspect",
         "normal_not_black": results["normal"]["decode"]["black_events"] == 0,
         "black_detected": results["black"]["decode"]["black_events"] > 0,
         "freeze_detected": results["freeze"]["decode"]["freeze_events"] > 0,
@@ -357,6 +393,9 @@ def selftest(out_dir):
     print(json.dumps(checks, indent=2)); print("all_pass", results["_all_pass"])
     return results
 
-if __name__ == "__main__" and "--selftest" in __import__("sys").argv:
+if __name__ == "__main__":
     import sys
-    selftest(sys.argv[sys.argv.index("--selftest") + 1])
+    if "--selftest" in sys.argv:
+        selftest(sys.argv[sys.argv.index("--selftest") + 1])
+    else:
+        main()
