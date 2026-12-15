@@ -1,110 +1,197 @@
 #!/usr/bin/env python3
-"""Layered IPTV line validator prototype (stage 2, isolated).
+"""Layered IPTV validator. Real network access is fail-closed behind EgressProxy.
 
-Layers, each reported separately; no layer's success implies the next:
-  L1 connect + playlist parse   (safe preflight, SSRF-guarded)
-  L2 ffprobe metadata           (codec / resolution / audio presence)
-  L3 ffmpeg real decode         (12s decode + frame capture + audio volume)
-  L4 black / freeze / static    (full-rate detectors, frame-diff stats)
-  L5 channel identity           (frames saved for OCR/vision only when needed)
-
-Safety: third-party M3U/HLS treated as untrusted input.
-  - http/https only; DNS resolved and every address must be public
-    (private/loopback/link-local/reserved/metadata ranges rejected)
-  - redirects capped at 3, each hop re-checked
-  - manifest download capped at 2 MiB, per-line wall clock capped
-  - no credentials, no cookies, low-privilege runner, read-only token
-Verdicts: ok / suspect / confirmed_dead / geo_or_egress / compat /
-          content_mismatch / unknown. A single run never confirms death:
-          403, timeout and one decode failure are never elimination grounds.
+The offline self-test creates synthetic media only. A successful decode is not
+proof that a channel is live or that a particular television can play it.
 """
-import argparse, concurrent.futures, datetime, hashlib, ipaddress, json, pathlib
-import re, socket, subprocess, time, urllib.request, urllib.error
-from urllib.parse import urlparse
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import datetime
+import hashlib
+import ipaddress
+import json
+import os
+import pathlib
+import re
+import shutil
+import socket
+import subprocess
+import time
+import urllib.error
+import urllib.request
+from urllib.parse import urljoin, urlparse
 
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36"
 MAX_MANIFEST = 2 * 1024 * 1024
 MAX_REDIRECTS = 3
+PROXY_URL = None
+
+VERDICT_STATUSES = {
+    "ok", "decode_incomplete", "compat", "geo_or_egress",
+    "content_mismatch", "loop_or_old_suspect", "unknown",
+}
+SENSITIVE_KEYS = {
+    "url", "text", "error_tail", "stderr", "stdout", "cookie",
+    "authorization", "proxy_authorization", "token", "password",
+    "secret", "credential", "raw_ocr",
+}
+
+
+def require_proxy():
+    """Fail closed and neutralize environment-based proxy bypass variables."""
+    if not PROXY_URL:
+        raise RuntimeError("egress_proxy_not_configured")
+    parsed = urlparse(PROXY_URL)
+    if parsed.scheme != "http" or parsed.hostname not in ("127.0.0.1", "::1") or not parsed.port:
+        raise RuntimeError("egress_proxy_invalid_endpoint")
+    os.environ.update({
+        "http_proxy": PROXY_URL, "https_proxy": PROXY_URL,
+        "HTTP_PROXY": PROXY_URL, "HTTPS_PROXY": PROXY_URL,
+        "no_proxy": "", "NO_PROXY": "", "all_proxy": "", "ALL_PROXY": "",
+    })
+    return PROXY_URL
+
 
 def host_is_public(host):
+    if not host:
+        return False, "invalid_host"
     try:
-        infos = socket.getaddrinfo(host, None)
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
     except socket.gaierror:
         return False, "dns_fail"
+    if not infos:
+        return False, "dns_empty"
     for info in infos:
-        ip = ipaddress.ip_address(info[4][0])
-        if not ip.is_global:
-            return False, f"non_public_ip:{ip}"
+        try:
+            ip = ipaddress.ip_address(info[4][0].split("%", 1)[0])
+        except ValueError:
+            return False, "invalid_dns_answer"
+        if (
+            not ip.is_global or ip.is_private or ip.is_loopback
+            or ip.is_link_local or ip.is_multicast or ip.is_reserved
+            or ip.is_unspecified
+        ):
+            return False, "non_public_ip"
     return True, "ok"
+
 
 class GuardedRedirect(urllib.request.HTTPRedirectHandler):
     def __init__(self):
         self.hops = 0
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         self.hops += 1
         if self.hops > MAX_REDIRECTS:
             raise urllib.error.URLError("too_many_redirects")
-        p = urlparse(newurl)
-        if p.scheme not in ("http", "https"):
+        parsed = urlparse(newurl)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
             raise urllib.error.URLError("bad_scheme")
-        ok, why = host_is_public(p.hostname or "")
+        if parsed.username is not None or parsed.password is not None:
+            raise urllib.error.URLError("userinfo_not_allowed")
+        try:
+            redirect_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        except ValueError as exc:
+            raise urllib.error.URLError("invalid_port") from exc
+        from egress_proxy import port_allowed
+        if not port_allowed(redirect_port, parsed.scheme):
+            raise urllib.error.URLError("port_not_allowed")
+        ok, why = host_is_public(parsed.hostname)
         if not ok:
             raise urllib.error.URLError(why)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
+
 def preflight(url):
-    """L1: connect + playlist parse with caps. Returns dict."""
-    t0 = time.time(); p = urlparse(url)
-    if p.scheme not in ("http", "https"):
+    """L1: manifest preflight. Remote access is impossible without the proxy."""
+    require_proxy()
+    t0 = time.time()
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
         return {"ok": False, "class": "bad_scheme"}
-    ok, why = host_is_public(p.hostname or "")
+    if parsed.username is not None or parsed.password is not None:
+        return {"ok": False, "class": "userinfo_not_allowed"}
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError:
+        return {"ok": False, "class": "invalid_port"}
+
+    from egress_proxy import port_allowed
+    if not port_allowed(port, parsed.scheme):
+        return {"ok": False, "class": "port_not_allowed"}
+
+    ok, why = host_is_public(parsed.hostname)
     if not ok:
         return {"ok": False, "class": why}
-    handlers = [GuardedRedirect()]
-    if PROXY_URL:
-        handlers.append(urllib.request.ProxyHandler({"http": PROXY_URL, "https": PROXY_URL}))
+
+    handlers = [
+        GuardedRedirect(),
+        urllib.request.ProxyHandler({"http": PROXY_URL, "https": PROXY_URL}),
+    ]
     opener = urllib.request.build_opener(*handlers)
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     try:
-        with opener.open(req, timeout=15) as r:
-            body = r.read(MAX_MANIFEST + 1)
-            ctype = r.headers.get("Content-Type", "")
-            status = r.status
-    except urllib.error.HTTPError as e:
-        return {"ok": False, "class": f"http_{e.code}", "seconds": round(time.time() - t0, 2)}
-    except Exception as e:
-        return {"ok": False, "class": f"connect_error:{type(e).__name__}",
+        with opener.open(req, timeout=15) as response:
+            body = response.read(MAX_MANIFEST + 1)
+            content_type = response.headers.get("Content-Type", "")
+            status = response.status
+    except urllib.error.HTTPError as exc:
+        return {"ok": False, "class": f"http_{exc.code}",
                 "seconds": round(time.time() - t0, 2)}
-    rec = {"ok": status == 200, "status": status, "content_type": ctype,
+    except Exception as exc:
+        return {"ok": False, "class": f"connect_error:{type(exc).__name__}",
+                "seconds": round(time.time() - t0, 2)}
+
+    rec = {"ok": status == 200, "status": status, "content_type": content_type,
            "bytes_read": len(body), "seconds": round(time.time() - t0, 2)}
     if len(body) > MAX_MANIFEST:
-        rec.update(ok=False, **{"class": "manifest_too_large"}); return rec
-    text = body[:4096].decode("utf-8", "ignore")
-    if "#EXTM3U" in text:
+        rec.update(ok=False, **{"class": "manifest_too_large"})
+        return rec
+
+    text = body.decode("utf-8", "ignore")
+    if "#EXTM3U" in text[:4096]:
         rec["kind"] = "hls_playlist"
-        # SSRF: every absolute child URL (variant/segment/key) host must be public,
-        # because ffmpeg will fetch them without passing through this guard.
-        from urllib.parse import urljoin
-        child_hosts=set()
-        for ln in body.decode("utf-8","ignore").splitlines():
-            ln=ln.strip()
-            if ln and not ln.startswith("#"):
-                child_hosts.add(urlparse(urljoin(url,ln)).hostname or "")
-            for m in re.findall(r'URI="([^"]+)"',ln):
-                child_hosts.add(urlparse(urljoin(url,m)).hostname or "")
-        bad=[]
-        for h in child_hosts:
-            ok_h,why_h=host_is_public(h)
-            if not ok_h: bad.append(f"{h}:{why_h}")
-        rec["child_hosts"]=sorted(child_hosts)
-        if bad:
-            rec.update(ok=False,**{"class":"child_host_rejected","rejected":bad}); return rec
-        rec["variants"] = len(re.findall(r"#EXT-X-STREAM-INF", body.decode("utf-8", "ignore")))
-        rec["segments"] = len(re.findall(r"#EXTINF", body.decode("utf-8", "ignore")))
-        txt = body.decode("utf-8", "ignore")
-        m = re.search(r"#EXT-X-MEDIA-SEQUENCE:(\d+)", txt)
-        rec["media_sequence"] = int(m.group(1)) if m else None
-        pdts = re.findall(r"#EXT-X-PROGRAM-DATE-TIME:(\S+)", txt)
+        child_urls = set()
+        for line in text.splitlines():
+            line = line.strip()
+            if line and not line.startswith("#"):
+                child_urls.add(urljoin(url, line))
+            for match in re.finditer(r'URI=(?:"([^"]+)"|([^,\s]+))', line):
+                child_urls.add(urljoin(url, match.group(1) or match.group(2)))
+
+        rejected = 0
+        for child_url in child_urls:
+            child = urlparse(child_url)
+            if child.scheme not in ("http", "https") or not child.hostname:
+                rejected += 1
+                continue
+            if child.username is not None or child.password is not None:
+                rejected += 1
+                continue
+            try:
+                child_port = child.port or (443 if child.scheme == "https" else 80)
+            except ValueError:
+                rejected += 1
+                continue
+            if not port_allowed(child_port, child.scheme):
+                rejected += 1
+                continue
+            ok_child, _ = host_is_public(child.hostname)
+            if not ok_child:
+                rejected += 1
+
+        rec["child_url_count"] = len(child_urls)
+        rec["rejected_child_count"] = rejected
+        if rejected:
+            rec.update(ok=False, **{"class": "child_target_rejected"})
+            return rec
+
+        rec["variants"] = text.count("#EXT-X-STREAM-INF")
+        rec["segments"] = text.count("#EXTINF")
+        sequence = re.search(r"#EXT-X-MEDIA-SEQUENCE:(\d+)", text)
+        rec["media_sequence"] = int(sequence.group(1)) if sequence else None
+        pdts = re.findall(r"#EXT-X-PROGRAM-DATE-TIME:(\S+)", text)
         rec["program_date_time"] = pdts[-1] if pdts else None
     elif body[:3] == b"FLV":
         rec["kind"] = "flv_stream"
@@ -112,286 +199,611 @@ def preflight(url):
         rec["kind"] = "unknown_payload"
     return rec
 
-PROXY_URL = None
 
 def run(cmd, timeout):
+    """Run a child process with inherited proxy bypass variables removed."""
     t0 = time.time()
+    env = dict(os.environ)
+    for key in (
+        "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+        "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+        "FTP_PROXY", "ftp_proxy",
+    ):
+        env.pop(key, None)
+    if PROXY_URL:
+        env.update({
+            "http_proxy": PROXY_URL,
+            "https_proxy": PROXY_URL,
+            "HTTP_PROXY": PROXY_URL,
+            "HTTPS_PROXY": PROXY_URL,
+            "no_proxy": "",
+            "NO_PROXY": "",
+            "all_proxy": "",
+            "ALL_PROXY": "",
+        })
     try:
-        import os
-        env = dict(os.environ)
-        if PROXY_URL:
-            env.update(http_proxy=PROXY_URL, https_proxy=PROXY_URL,
-                       HTTP_PROXY=PROXY_URL, HTTPS_PROXY=PROXY_URL, no_proxy="")
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
-        return p.returncode, p.stdout, p.stderr, round(time.time() - t0, 2)
+        process = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=timeout, env=env
+        )
+        return process.returncode, process.stdout, process.stderr, round(time.time() - t0, 2)
     except subprocess.TimeoutExpired:
         return None, "", "timeout", round(time.time() - t0, 2)
 
+
 def probe(url):
-    """L2: ffprobe metadata. Success here does NOT mean real playback works."""
-    wl = ["-protocol_whitelist", "http,https,tcp,tls,crypto"] if url.startswith("http") else []
-    net = ["-user_agent", UA, "-rw_timeout", "15000000"] if url.startswith("http") else []
-    rc, out, err, dt = run(["ffprobe", "-v", "error"] + wl + net + [ "-show_streams", "-show_format", "-of", "json", url], 25)
-    rec = {"ok": rc == 0, "seconds": dt}
+    """L2: ffprobe metadata. Remote URLs require the egress proxy."""
+    if url.startswith(("http://", "https://")):
+        require_proxy()
+    whitelist = ["-protocol_whitelist", "http,https,tcp,tls,crypto"] if url.startswith("http") else []
+    network = ["-user_agent", UA, "-rw_timeout", "15000000"] if url.startswith("http") else []
+    proxy_option = ["-http_proxy", require_proxy()] if PROXY_URL else []
+    rc, out, err, duration = run(
+        ["ffprobe", "-v", "error"] + whitelist + network + proxy_option +
+        ["-show_streams", "-show_format", "-of", "json", url],
+        25,
+    )
+    rec = {"ok": rc == 0, "seconds": duration}
     if rc == 0:
-        d = json.loads(out)
-        vs = [s for s in d.get("streams", []) if s.get("codec_type") == "video"]
-        aus = [s for s in d.get("streams", []) if s.get("codec_type") == "audio"]
-        if vs:
-            v = vs[0]
-            rec["video"] = {"codec": v.get("codec_name"), "width": v.get("width"),
-                            "height": v.get("height"), "fps": v.get("avg_frame_rate")}
-        if aus:
-            rec["audio"] = {"codec": aus[0].get("codec_name"), "channels": aus[0].get("channels")}
+        try:
+            data = json.loads(out)
+        except json.JSONDecodeError:
+            return {"ok": False, "seconds": duration, "error_class": "invalid_probe_json"}
+        videos = [s for s in data.get("streams", []) if s.get("codec_type") == "video"]
+        audios = [s for s in data.get("streams", []) if s.get("codec_type") == "audio"]
+        if videos:
+            video = videos[0]
+            rec["video"] = {
+                "codec": video.get("codec_name"),
+                "width": video.get("width"),
+                "height": video.get("height"),
+                "fps": video.get("avg_frame_rate"),
+            }
+        if audios:
+            audio = audios[0]
+            rec["audio"] = {"codec": audio.get("codec_name"), "channels": audio.get("channels")}
     else:
         rec["error_class"] = "timeout" if rc is None else "probe_failed"
     return rec
 
+
+def _image_array(path):
+    import numpy as np
+    from PIL import Image
+    with Image.open(path) as image:
+        return np.asarray(image.convert("L").resize((64, 36)), dtype=np.float32)
+
+
+def detect_repeated_loop(frame_paths, repeat_threshold=1.5, phase_threshold=4.0):
+    """Detect a short repeated visual cycle (at least two distinct repeated phases)."""
+    if len(frame_paths) < 4:
+        return None
+    try:
+        import numpy as np
+        frames = [_image_array(path) for path in frame_paths]
+    except Exception:
+        return None
+
+    count = len(frames)
+    for period in range(2, min(6, count // 2) + 1):
+        repeated = [
+            float(np.abs(frames[i] - frames[i + period]).mean())
+            for i in range(count - period)
+        ]
+        phases = [
+            float(np.abs(frames[i] - frames[i + 1]).mean())
+            for i in range(period - 1)
+        ]
+        distinct_phases = sum(value >= phase_threshold for value in phases)
+        if (
+            repeated and phases
+            and max(repeated) <= repeat_threshold
+            and distinct_phases >= 1
+        ):
+            return period
+    return None
+
+
 def decode(url, frame_dir, slug):
-    """L3+L4: real 12s decode. Detectors run at full rate BEFORE fps sampling
-    (running freezedetect after fps=1/4 flags every sample as frozen)."""
-    pat = str(frame_dir / f"{slug}_%d.jpg")
-    wl = ["-protocol_whitelist", "http,https,tcp,tls,crypto"] if url.startswith("http") else []
-    net = ["-user_agent", UA, "-rw_timeout", "15000000"] if url.startswith("http") else []
-    rc, _, err, dt = run(["ffmpeg", "-v", "info"] + wl + net + ["-i", url, "-t", "12",
-        "-filter_complex",
-        "[0:v]scale=320:-2,blackdetect=d=1:pix_th=0.10,freezedetect=n=-60dB:d=3,"
-        "split[a][b];[a]fps=1/4[frames];[b]nullsink",
-        "-map", "[frames]", "-f", "image2", pat,
-        "-map", "0:a?", "-af", "volumedetect", "-f", "null", "-"], 45)
-    frames = sorted(frame_dir.glob(f"{slug}_*.jpg"))
-    rec = {"ok": rc == 0 and len(frames) >= 2, "seconds": dt, "frames": len(frames),
-           "black_events": len(re.findall(r"black_start", err)),
-           "freeze_events": len(re.findall(r"freeze_start", err))}
-    m = re.search(r"mean_volume:\s*(-?[\d.]+) dB", err)
-    rec["mean_volume_db"] = float(m.group(1)) if m else None
+    """L3/L4: 12-second decode; frame sampling at 1fps supports loop analysis."""
+    if url.startswith(("http://", "https://")):
+        require_proxy()
+    frame_dir = pathlib.Path(frame_dir)
+    frame_dir.mkdir(parents=True, exist_ok=True)
+    for old_frame in frame_dir.glob(f"{slug}_*.jpg"):
+        old_frame.unlink()
+
+    pattern = str(frame_dir / f"{slug}_%d.jpg")
+    whitelist = ["-protocol_whitelist", "http,https,tcp,tls,crypto"] if url.startswith("http") else []
+    network = ["-user_agent", UA, "-rw_timeout", "15000000"] if url.startswith("http") else []
+    proxy_option = ["-http_proxy", require_proxy()] if PROXY_URL else []
+    command = (
+        ["ffmpeg", "-v", "info"] + whitelist + network + proxy_option +
+        ["-i", url, "-t", "12", "-filter_complex",
+         "[0:v]scale=320:-2,blackdetect=d=1:pix_th=0.10,"
+         "freezedetect=n=-60dB:d=3,split[a][b];"
+         "[a]fps=1[frames];[b]nullsink",
+         "-map", "[frames]", "-f", "image2", pattern,
+         "-map", "0:a?", "-af", "volumedetect", "-f", "null", "-"]
+    )
+    rc, _stdout, stderr, duration = run(command, 45)
+    frames = sorted(
+        frame_dir.glob(f"{slug}_*.jpg"),
+        key=lambda path: int(re.search(r"_(\d+)\.jpg$", path.name).group(1)),
+    )
+    times = re.findall(r"time=(\d+):(\d+):([\d.]+)", stderr)
+    decoded = (
+        round(int(times[-1][0]) * 3600 + int(times[-1][1]) * 60 + float(times[-1][2]), 1)
+        if times else 0
+    )
+    if rc == 0:
+        error_class = None
+    elif rc is None:
+        error_class = "timeout"
+    elif re.search(r"(?:Decoder .* not found|Unknown decoder)", stderr, re.I):
+        error_class = "unsupported_codec"
+    else:
+        error_class = "decode_failed"
+
+    rec = {
+        "ok": rc == 0 and len(frames) >= 2,
+        "seconds": duration,
+        "frames": len(frames),
+        "decoded_seconds": decoded,
+        "timed_out": rc is None,
+        "error_class": error_class,
+        "black_events": len(re.findall(r"black_start", stderr)),
+        "freeze_events": len(re.findall(r"freeze_start", stderr)),
+    }
+    volume = re.search(r"mean_volume:\s*(-?[\d.]+) dB", stderr)
+    rec["mean_volume_db"] = float(volume.group(1)) if volume else None
+
     if frames:
         try:
             import numpy as np
-            from PIL import Image
-            arrs = [np.asarray(Image.open(f).convert("L"), dtype=float) for f in frames]
-            rec["frame_luma"] = [round(float(a.mean()), 1) for a in arrs]
-            if len(arrs) >= 2:
-                rec["frame_diff_mean"] = [round(float(np.abs(arrs[i+1] - arrs[i]).mean()), 2)
-                                          for i in range(len(arrs) - 1)]
-        except ImportError:
-            rec["frame_stats"] = "numpy/PIL unavailable"
+            arrays = [_image_array(path) for path in frames]
+            rec["frame_luma"] = [round(float(array.mean()), 1) for array in arrays]
+            rec["frame_diff_mean"] = [
+                round(float(np.abs(arrays[i + 1] - arrays[i]).mean()), 2)
+                for i in range(len(arrays) - 1)
+            ]
+            rec["loop_period_seconds"] = detect_repeated_loop(frames)
+        except Exception:
+            rec["frame_stats_available"] = False
     return rec
 
-def verdict(rec):
-    """Map layer results to a verdict + confidence. Never confirms death in one run."""
-    l1, l2, l3 = rec["L1_preflight"], rec.get("L2_probe", {}), rec.get("L3_decode", {})
-    if l3.get("ok"):
-        if rec.get("L5_identity") == "mismatch":
-            return "content_mismatch", 0.8
-        if rec.get("L5_identity") == "loop_or_old_suspect":
-            return "suspect", 0.7
-        if l3.get("black_events", 0) > 0 and max(l3.get("frame_luma", [99])) < 8:
-            return "suspect", 0.6
-        diffs = l3.get("frame_diff_mean", [])
-        if diffs and max(diffs) < 0.5:
-            return "suspect", 0.6
-        if not diffs:
-            return "ok", 0.6  # decoded, but static/black stats unavailable
-        return "ok", 0.9
-    cls = l1.get("class", "")
-    if cls == "http_403":
-        return "geo_or_egress", 0.5
-    if cls == "http_404":
-        return "suspect", 0.5   # needs a second run at a different time to confirm
-    if "timeout" in cls or "connect_error" in cls or not l2.get("ok"):
-        return "unknown", 0.3
-    if l2.get("ok") and not l3.get("ok"):
-        return "compat", 0.5
-    return "unknown", 0.3
 
-def validate_one(sample, registry, frame_dir, egress):
-    ch = next(c for c in registry if c["channel"] == sample["channel"])
-    line = next(l for l in ch["lines"] if l["rank"] == sample["rank"])
-    slug = hashlib.md5(f"{sample['channel']}-{sample['rank']}".encode()).hexdigest()[:8]
-    rec = {"channel": sample["channel"], "tvg_id": ch["tvg_id"], "rank": sample["rank"],
-           "why_sampled": sample.get("why", ""), "host": line["host"], "format": line["format"],
-           "scheme": line["scheme"], "url": line["url"], "egress": egress,
-           "tested_at": datetime.datetime.now(datetime.timezone.utc).isoformat()}
-    rec["L1_preflight"] = preflight(line["url"])
-    if rec["L1_preflight"].get("ok"):
-        rec["L2_probe"] = probe(line["url"])
-        if rec["L2_probe"].get("ok"):
-            rec["L3_decode"] = decode(line["url"], frame_dir, slug)
-            frames = sorted(frame_dir.glob(f"{slug}_*.jpg"))
-            if frames:
-                ocr = ocr_frame(frames[len(frames) // 2])
-                rec["L5_ocr"] = ocr
-                rec["L5_liveness"] = liveness(sample["channel"], ocr, rec["tested_at"],
-                                              rec["L1_preflight"].get("program_date_time"))
-                ident = check_identity(sample["channel"], ocr)
-                if ident == "mismatch":
-                    rec["L5_identity"] = "mismatch"
-                elif rec["L5_liveness"]["verdict"] == "loop_or_old_suspect":
-                    rec["L5_identity"] = "loop_or_old_suspect"
-                else:
-                    rec["L5_identity"] = rec["L5_liveness"]["verdict"]
-            else:
-                rec["L5_identity"] = "no_frames"
-    rec["verdict"], rec["confidence"] = verdict(rec)
-    rec["elimination_grounds"] = False  # single run never eliminates
-    return rec
+def liveness(channel, ocr, tested_at_iso, manifest_pdt=None, loop_period_seconds=None):
+    """Conservative freshness assessment; visual repetition is only a suspicion."""
+    import datetime as dt
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--registry", required=True)
-    ap.add_argument("--samples", required=True)
-    ap.add_argument("--out", required=True)
-    ap.add_argument("--egress", default="github-actions-runner")
-    ap.add_argument("--max-parallel", type=int, default=3)
-    a = ap.parse_args()
-    registry = json.load(open(a.registry))
-    samples = json.load(open(a.samples))["samples"]
-    out = pathlib.Path(a.out); frames = out / "frames"; frames.mkdir(parents=True, exist_ok=True)
-    global PROXY_URL
-    from egress_proxy import EgressProxy
-    with EgressProxy() as proxy:
-        PROXY_URL = proxy.url
-        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(a.max_parallel, 4))) as ex:
-            results = list(ex.map(lambda s: validate_one(s, registry, frames, a.egress), samples))
-    # Desensitize before writing: drop raw stream URLs and raw OCR text.
-    for r in results:
-        url = r.pop("url", "")
-        r["url_sha256"] = hashlib.sha256(url.encode()).hexdigest()[:16]
-        if isinstance(r.get("L5_ocr"), dict):
-            r["L5_ocr"].pop("text", None)
-    (out / "quality_records.json").write_text(json.dumps(results, ensure_ascii=False, indent=2))
-    for r in results:
-        print(r["channel"], r["rank"], r["verdict"], r["confidence"])
-    print("saved", out / "quality_records.json")
+    reasons, score = [], 0
+    tested = dt.datetime.fromisoformat(tested_at_iso)
+    shanghai = tested.astimezone(dt.timezone(dt.timedelta(hours=8)))
+
+    if ocr.get("available"):
+        for clock in ocr.get("clocks", []):
+            hour, minute = map(int, clock.split(":"))
+            difference = abs((shanghai.hour * 60 + shanghai.minute) - (hour * 60 + minute))
+            difference = min(difference, 1440 - difference)
+            if difference <= 10:
+                score += 2
+                reasons.append("on_screen_clock_near_test_time")
+            elif difference >= 60:
+                score -= 2
+                reasons.append("on_screen_clock_far_from_test_time")
+            break
+
+        years = [int(year) for year in ocr.get("dates", []) if str(year).isdigit()]
+        if years and max(years) < shanghai.year:
+            score -= 3
+            reasons.append("on_screen_year_is_old")
+
+        tokens = LOGO_TOKENS.get(channel, [])
+        text = ocr.get("text", "").lower()
+        if any(token.lower() in text for token in tokens):
+            score += 1
+            reasons.append("expected_logo_token_found")
+
+    if manifest_pdt:
+        try:
+            pdt = dt.datetime.fromisoformat(manifest_pdt.replace("Z", "+00:00"))
+            age = (tested - pdt).total_seconds()
+            if -120 <= age <= 600:
+                score += 2
+                reasons.append("manifest_pdt_fresh")
+            elif age > 3600:
+                score -= 3
+                reasons.append("manifest_pdt_stale")
+        except ValueError:
+            reasons.append("manifest_pdt_invalid")
+
+    if loop_period_seconds:
+        score -= 3
+        reasons.append(f"repeated_visual_cycle_{loop_period_seconds}s")
+
+    if score <= -2:
+        verdict_value = "loop_or_old_suspect"
+    elif score >= 4:
+        verdict_value = "live_likely"
+    else:
+        verdict_value = "inconclusive"
+    return {"verdict": verdict_value, "score": score, "reasons": reasons}
 
 
-# ---------- Stage 3 additions: L5 OCR identity + liveness + detector self-test ----------
 LOGO_TOKENS = {
-    "凤凰香港台": ["凤凰", "PHOENIX"], "凤凰资讯台": ["凤凰", "PHOENIX"],
-    "凤凰中文台": ["凤凰", "PHOENIX"], "CCTV-1": ["CCTV"], "TVBS新闻台": ["TVBS"],
-    "东森新闻台": ["东森", "EBC"], "BBC News": ["BBC"], "CNN International": ["CNN"],
-    "Sky News": ["sky news", "SKY"], "NHK World Japan": ["NHK"],
-    "彭博 Bloomberg TV": ["Bloomberg"], "France 24 English": ["FRANCE 24"],
-    "CNBC 印尼版": ["CNBC"], "第一财经": ["第一财经", "Yicai"],
+    # Phoenix's generic bird/logo mark is shared by multiple feeds. Require
+    # a channel-specific text mark; a generic "凤凰" hit is not enough.
+    "凤凰香港台": ["凤凰香港", "PHOENIX HONG KONG"],
+    "凤凰资讯台": ["凤凰资讯", "PHOENIX INFO"],
+    "凤凰中文台": ["凤凰中文", "PHOENIX CHINESE"],
+    "CCTV-1": ["CCTV"],
+    "TVBS新闻台": ["TVBS"],
+    "东森新闻台": ["东森", "EBC"],
+    "BBC News": ["BBC"],
+    "CNN International": ["CNN"],
+    "Sky News": ["SKY NEWS"],
+    "NHK World Japan": ["NHK WORLD", "NHK"],
+    "彭博 Bloomberg TV": ["BLOOMBERG"],
+    "France 24 English": ["FRANCE 24"],
+    "CNBC 印尼版": ["CNBC"],
+    "第一财经": ["第一财经", "YICAI"],
 }
+OTHER_TOKENS = [
+    "BBC", "CNN", "TVBS", "NHK", "BLOOMBERG", "FRANCE 24",
+    "CNBC", "CCTV", "PHOENIX HONG KONG", "PHOENIX INFO",
+    "PHOENIX CHINESE", "凤凰香港", "凤凰资讯", "凤凰中文",
+    "EBC", "YICAI",
+]
+
 
 def ocr_frame(path):
-    """Automated L5 OCR via tesseract when available; structured output."""
-    import shutil
+    """OCR one locally upscaled/contrasted frame; raw text stays transient."""
     if not shutil.which("tesseract"):
         return {"available": False}
-    rc, out, err, _ = run(["tesseract", str(path), "stdout", "-l", "chi_sim+eng"], 30)
-    if rc != 0:
-        return {"available": False}
-    text = out.strip()
-    return {"available": True, "text": text[:1000],
-            "clocks": re.findall(r"\b([0-2]?\d:[0-5]\d)\b", text),
-            "dates": re.findall(r"(\d{1,2}月\d{1,2}日|\d{4}年)", text)}
+    import io
+    from PIL import Image, ImageOps
 
-OTHER_TOKENS = ["OTHER CHANNEL", "BBC", "CNN", "TVBS", "NHK", "Bloomberg", "FRANCE 24", "CNBC", "CCTV"]
+    try:
+        with Image.open(path) as image:
+            processed = ImageOps.autocontrast(ImageOps.grayscale(image))
+            processed = processed.resize(
+                (processed.width * 2, processed.height * 2),
+                Image.Resampling.LANCZOS,
+            )
+            buffer = io.BytesIO()
+            processed.save(buffer, format="PNG")
+        env = dict(os.environ)
+        for key in (
+            "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+            "http_proxy", "https_proxy", "all_proxy", "no_proxy",
+        ):
+            env.pop(key, None)
+        process = subprocess.run(
+            ["tesseract", "stdin", "stdout", "-l", "chi_sim+eng", "--psm", "11"],
+            input=buffer.getvalue(), capture_output=True, timeout=30, env=env,
+        )
+    except Exception:
+        return {"available": False}
+    if process.returncode != 0:
+        return {"available": False}
+    text = process.stdout.decode("utf-8", "replace").strip()
+    dates = re.findall(r"\b((?:19|20)\d{2})\b", text)
+    return {
+        "available": True,
+        "text": text[:1000],
+        "clocks": re.findall(r"\b([0-2]?\d:[0-5]\d)\b", text),
+        "dates": dates,
+    }
+
 
 def check_identity(channel, ocr):
-    """Reachable content_mismatch: expected logo absent AND a different
-    channel's token present in OCR text."""
     if not ocr.get("available"):
         return "unknown"
     text = ocr.get("text", "").lower()
-    expected = [tok for tok in LOGO_TOKENS.get(channel, []) if tok.lower() in text]
-    others = [tok for tok in OTHER_TOKENS
-              if tok.lower() in text and tok not in LOGO_TOKENS.get(channel, [])]
-    if expected:
+    expected_tokens = LOGO_TOKENS.get(channel, [])
+    if not expected_tokens:
+        return "unknown"
+    if any(token.lower() in text for token in expected_tokens):
         return "match"
-    if others:
-        return "mismatch"
-    return "unknown"
+    other_tokens = [token for token in OTHER_TOKENS if token.lower() in text]
+    return "mismatch" if other_tokens else "unknown"
 
-def liveness(channel, ocr, tested_at_iso, manifest_pdt=None):
-    """Multi-signal liveness; logo+date+clock agreement alone never proves live.
-    Signals: on-screen clock vs test time (Asia/Shanghai), old-year content,
-    manifest PROGRAM-DATE-TIME freshness. Returns verdict + reasons."""
-    import datetime as _dt
-    reasons, score = [], 0
-    tested = _dt.datetime.fromisoformat(tested_at_iso)
-    shanghai = tested.astimezone(_dt.timezone(_dt.timedelta(hours=8)))
-    if ocr.get("available"):
-        for clk in ocr.get("clocks", []):
-            h, m = map(int, clk.split(":"))
-            diff = abs((shanghai.hour * 60 + shanghai.minute) - (h * 60 + m))
-            diff = min(diff, 1440 - diff)
-            if diff <= 10:
-                score += 2; reasons.append(f"on-screen clock {clk} within {diff}min of test time")
-            elif diff >= 60:
-                score -= 2; reasons.append(f"on-screen clock {clk} differs {diff}min from test time")
-            break
-        years = [int(y[:4]) for y in ocr.get("dates", []) if y.endswith("年")]
-        if years and max(years) < shanghai.year:
-            score -= 3; reasons.append(f"content year {max(years)} < {shanghai.year}")
-        tokens = LOGO_TOKENS.get(channel, [])
-        hit = [t for t in tokens if t.lower() in ocr.get("text", "").lower()]
-        if tokens:
-            if hit: score += 1; reasons.append(f"logo token matched: {hit}")
-            else: reasons.append("logo token not found by OCR (weak signal)")
-    if manifest_pdt:
+
+def verdict(rec):
+    """Return (status, confidence, reason); a single run never eliminates a line."""
+    l1 = rec.get("L1_preflight", {})
+    l2 = rec.get("L2_probe", {})
+    l3 = rec.get("L3_decode", {})
+
+    if rec.get("L5_channel_identity") == "mismatch":
+        return "content_mismatch", 0.8, "other_channel_identity_positive"
+    if rec.get("L5_liveness", {}).get("verdict") == "loop_or_old_suspect":
+        return "loop_or_old_suspect", 0.7, "old_date_or_repeated_visual_cycle"
+
+    if l3.get("ok"):
+        luma = l3.get("frame_luma", [])
+        if l3.get("black_events", 0) > 0 and luma and max(luma) < 8:
+            return "unknown", 0.6, "black_screen"
+        diffs = l3.get("frame_diff_mean", [])
+        if l3.get("freeze_events", 0) > 0 and diffs:
+            tail = diffs[max(0, len(diffs) // 2):]
+            if tail and max(tail) < 0.5:
+                return "unknown", 0.6, "frozen_video"
+        if rec.get("L5_channel_identity") == "unknown":
+            return "unknown", 0.5, "channel_identity_unconfirmed"
+        return "ok", 0.9, "decoded_and_channel_identity_matched"
+
+    cls = l1.get("class", "")
+    if cls == "http_403":
+        return "geo_or_egress", 0.5, "http_403_not_proof_of_dead_line"
+    if cls == "port_not_allowed":
+        return "unknown", 0.3, "port_not_in_egress_allowlist"
+    if l2.get("ok"):
+        if l3.get("error_class") == "unsupported_codec":
+            return "compat", 0.5, "validator_decoder_unavailable"
+        if l3.get("frames", 0) >= 1 or l3.get("timed_out"):
+            return "decode_incomplete", 0.4, "decode_did_not_complete"
+        return "decode_incomplete", 0.3, "decode_failed_after_probe"
+    return "unknown", 0.3, "insufficient_evidence"
+
+
+def validate_one(sample, registry, frame_dir, egress):
+    channel = next(c for c in registry if c["channel"] == sample["channel"])
+    line = next(item for item in channel["lines"] if item["rank"] == sample["rank"])
+    slug = hashlib.sha256(f"{sample['channel']}-{sample['rank']}".encode()).hexdigest()[:8]
+    record = {
+        "channel": sample["channel"],
+        "tvg_id": channel["tvg_id"],
+        "rank": sample["rank"],
+        "why_sampled": sample.get("why", ""),
+        "host": line["host"],
+        "format": line["format"],
+        "scheme": line["scheme"],
+        "url": line["url"],
+        "egress": egress,
+        "tested_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    }
+    record["L1_preflight"] = preflight(line["url"])
+    if record["L1_preflight"].get("ok"):
+        record["L2_probe"] = probe(line["url"])
+        if record["L2_probe"].get("ok"):
+            record["L3_decode"] = decode(line["url"], frame_dir, slug)
+            frames = sorted(
+                pathlib.Path(frame_dir).glob(f"{slug}_*.jpg"),
+                key=lambda path: int(re.search(r"_(\d+)\.jpg$", path.name).group(1)),
+            )
+            if frames:
+                ocr = ocr_frame(frames[len(frames) // 2])
+                record["L5_channel_identity"] = check_identity(sample["channel"], ocr)
+                loop_period = record["L3_decode"].get("loop_period_seconds")
+                record["L5_liveness"] = liveness(
+                    sample["channel"], ocr, record["tested_at"],
+                    record["L1_preflight"].get("program_date_time"),
+                    loop_period_seconds=loop_period,
+                )
+            else:
+                record["L5_channel_identity"] = "unknown"
+                record["L5_liveness"] = {"verdict": "inconclusive", "score": 0, "reasons": ["no_frames"]}
+    record["verdict"], record["confidence"], record["verdict_reason"] = verdict(record)
+    record["elimination_grounds"] = False
+    return record
+
+
+def _sanitize(value):
+    if isinstance(value, dict):
+        cleaned = {}
+        for key, item in value.items():
+            if str(key).lower() in SENSITIVE_KEYS:
+                continue
+            cleaned[key] = _sanitize(item)
+        return cleaned
+    if isinstance(value, list):
+        return [_sanitize(item) for item in value]
+    if isinstance(value, str):
+        value = re.sub(r"https?://\S+", "[redacted-url]", value)
+        value = re.sub(
+            r"(?i)\b(cookie|token|auth|authorization|password|secret)=\S+",
+            r"\1=[redacted]",
+            value,
+        )
+        return value
+    return value
+
+
+def sanitize_record(record):
+    raw_url = record.pop("url", "")
+    record["url_sha256"] = hashlib.sha256(raw_url.encode()).hexdigest()[:16]
+    return _sanitize(record)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--registry", required=True)
+    parser.add_argument("--samples", required=True)
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--egress", default="github-actions-runner")
+    parser.add_argument("--max-parallel", type=int, default=3)
+    args = parser.parse_args()
+
+    with open(args.registry, encoding="utf-8") as file:
+        registry = json.load(file)
+    with open(args.samples, encoding="utf-8") as file:
+        samples = json.load(file)["samples"]
+    if len(samples) != 11:
+        raise SystemExit("sample_count_must_equal_11")
+
+    out_dir = pathlib.Path(args.out)
+    frame_dir = out_dir / "frames"
+    frame_dir.mkdir(parents=True, exist_ok=True)
+
+    from egress_proxy import EgressProxy
+
+    global PROXY_URL
+    with EgressProxy() as proxy:
+        PROXY_URL = proxy.url
         try:
-            pdt = _dt.datetime.fromisoformat(manifest_pdt.replace("Z", "+00:00"))
-            age = (tested - pdt).total_seconds()
-            if -120 <= age <= 600:
-                score += 2; reasons.append(f"manifest PDT age {int(age)}s")
-            elif age > 3600:
-                score -= 3; reasons.append(f"manifest PDT stale by {int(age)}s")
-        except ValueError:
-            pass
-    # clock+logo alone (score 3) is NOT enough to call it live
-    verdict = "live_likely" if score >= 4 else ("loop_or_old_suspect" if score <= -2 else "inconclusive")
-    return {"verdict": verdict, "score": score, "reasons": reasons}
+            with concurrent.futures.ThreadPoolExecutor(
+                max_workers=max(1, min(args.max_parallel, 4))
+            ) as executor:
+                results = list(executor.map(
+                    lambda sample: validate_one(sample, registry, frame_dir, args.egress),
+                    samples,
+                ))
+        finally:
+            PROXY_URL = None
+
+    safe_results = [sanitize_record(record) for record in results]
+    (out_dir / "quality_records.json").write_text(
+        json.dumps(safe_results, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    for record in safe_results:
+        print(record["channel"], record["rank"], record["verdict"], record["confidence"])
+    print("saved quality_records.json")
+
+
+def _drawtext(text, fontsize=48):
+    escaped = text.replace("\\", r"\\").replace(":", r"\:").replace("'", r"\\'")
+    return (
+        f"drawtext=text='{escaped}':fontsize={fontsize}:fontcolor=white:"
+        "box=1:boxcolor=black@1.0:x=18:y=h/2"
+    )
+
+
+def _generate_selftest_video(name, output):
+    common = ["ffmpeg", "-v", "error", "-y"]
+    if name == "normal":
+        command = common + [
+            "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=12",
+            "-an", "-t", "12", str(output),
+        ]
+    elif name == "black":
+        command = common + [
+            "-f", "lavfi", "-i", "color=black:size=640x360:rate=25:duration=12",
+            "-an", "-t", "12", str(output),
+        ]
+    elif name == "freeze":
+        command = common + [
+            "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=2",
+            "-vf", "tpad=stop_mode=clone:stop_duration=10",
+            "-an", "-t", "12", str(output),
+        ]
+    elif name == "wrong_channel":
+        # Plain background + moving, high-contrast channel bug. The movement
+        # prevents the detector from confusing this identity sample with freeze.
+        command = common + [
+            "-f", "lavfi", "-i", "color=c=gray:s=640x360:r=25:d=12",
+            "-vf", "drawtext=text='TVBS':fontsize=100:fontcolor=black:"
+                   "x=mod(t*80\\,w-text_w):y=(h-text_h)/2",
+            "-an", "-t", "12", str(output),
+        ]
+    elif name == "old_loop":
+        command = common.copy()
+        colors = ("red", "green", "blue", "red", "green", "blue")
+        for color in colors:
+            command += ["-f", "lavfi", "-i",
+                        f"color=c={color}:s=640x360:r=25:d=1"]
+        filters = []
+        for index, phase in enumerate(("A", "B", "C", "A", "B", "C")):
+            filters.append(
+                f"[{index}:v]{_drawtext('TVBS NEWS 2025 ' + phase, 76)}[v{index}]"
+            )
+        labels = "".join(f"[v{i}]" for i in range(6))
+        filters.append(f"{labels}concat=n=6:v=1:a=0,format=yuv420p[v]")
+        command += [
+            "-filter_complex", ";".join(filters), "-map", "[v]",
+            "-t", "6", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(output),
+        ]
+    else:
+        raise ValueError("unknown_selftest_sample")
+    rc, _out, _err, _duration = run(command, 60)
+    if rc != 0 or not output.exists() or output.stat().st_size == 0:
+        raise RuntimeError(f"selftest_video_generation_failed:{name}")
+
 
 def selftest(out_dir):
-    """Controlled samples: normal / black / freeze / wrong-channel / old-loop.
-    Generates synthetic videos locally, runs the same decode+stats path, and
-    checks the detector classifies each as expected. No network."""
-    out = pathlib.Path(out_dir); out.mkdir(parents=True, exist_ok=True)
-    specs = {
-        "normal":  ("testsrc2=size=640x360:rate=25", None),
-        "black":   ("color=black:size=640x360:rate=25", None),
-        "freeze":  ("testsrc2=size=640x360:rate=25", "freeze"),
-        "wrong_channel": ("color=navy:size=640x360:rate=25", "OTHER CHANNEL NEWS"),
-        "old_loop": ("color=darkgreen:size=640x360:rate=25", "2025-03-14"),
-    }
+    """Generate and inspect five local synthetic samples; never uses samples.json."""
+    out = pathlib.Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
     results = {}
-    for name, (src, label) in specs.items():
-        f = out / f"selftest_{name}.mp4"
-        vf = "drawtext=text='%s':fontsize=42:fontcolor=white:x=40:y=150" % label if label else "null"
-        if name == "freeze":
-            run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", src, "-f", "lavfi",
-                 "-i", "sine=frequency=440", "-vf",
-                 "trim=end_frame=50,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=10",
-                 "-t", "12", "-y", str(f)], 60)
-        else:
-            run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", src, "-f", "lavfi",
-                 "-i", "sine=frequency=440", "-t", "12", "-vf", vf, "-shortest", "-y", str(f)], 60)
-        frames = out / f"frames_{name}"; frames.mkdir(exist_ok=True)
-        dec = decode(str(f), frames, name)
-        ocr = ocr_frame(sorted(frames.glob("*.jpg"))[0]) if list(frames.glob("*.jpg")) else {"available": False}
-        results[name] = {"decode": dec, "ocr_available": ocr.get("available", False)}
-    # expected detector behaviour
-    wrong_ocr = {"available": True, "text": "OTHER CHANNEL NEWS", "clocks": [], "dates": []}
-    old_ocr = {"available": True, "text": "TVBS NEWS 2025年 09:13",
-               "clocks": ["09:13"], "dates": ["2025年"]}
+
+    for name in ("normal", "black", "freeze", "wrong_channel", "old_loop"):
+        video = out / f"selftest_{name}.mp4"
+        _generate_selftest_video(name, video)
+        frame_dir = out / f"frames_{name}"
+        frame_dir.mkdir(exist_ok=True)
+        decoded = decode(str(video), frame_dir, name)
+        frames = sorted(
+            frame_dir.glob(f"{name}_*.jpg"),
+            key=lambda path: int(re.search(r"_(\d+)\.jpg$", path.name).group(1)),
+        )
+        if not decoded.get("ok"):
+            raise RuntimeError(f"selftest_decode_failed:{name}")
+
+        ocr = ocr_frame(frames[len(frames) // 2]) if frames else {"available": False}
+        identity = check_identity(
+            "凤凰香港台" if name == "wrong_channel" else "TVBS新闻台",
+            ocr,
+        ) if name in ("wrong_channel", "old_loop") else "not_applicable"
+        liveness_result = (
+            liveness(
+                "TVBS新闻台", ocr, "2026-12-15T03:19:00+00:00",
+                loop_period_seconds=decoded.get("loop_period_seconds"),
+            )
+            if name == "old_loop" else {"verdict": "not_tested", "score": 0, "reasons": []}
+        )
+
+        # Persist only structured fields; raw OCR text is deliberately omitted.
+        results[name] = {
+            "decode": decoded,
+            "ocr_available": bool(ocr.get("available")),
+            "identity": identity,
+            "liveness": liveness_result["verdict"],
+            "loop_period_seconds": decoded.get("loop_period_seconds"),
+            "ocr_year_detected": bool(ocr.get("dates")),
+            "ocr_expected_or_other_token_detected": (
+                identity in ("match", "mismatch") if name == "wrong_channel" else None
+            ),
+        }
+
+    black = results["black"]["decode"]
+    freeze = results["freeze"]["decode"]
+    freeze_diffs = freeze.get("frame_diff_mean", [])
+    freeze_tail = freeze_diffs[max(0, len(freeze_diffs) // 2):]
     checks = {
-        "wrong_channel_mismatch": check_identity("凤凰香港台", wrong_ocr) == "mismatch",
-        "old_loop_suspect": liveness("TVBS新闻台", old_ocr, "2026-12-15T03:19:00+00:00")["verdict"] == "loop_or_old_suspect",
         "normal_not_black": results["normal"]["decode"]["black_events"] == 0,
-        "black_detected": results["black"]["decode"]["black_events"] > 0,
-        "freeze_detected": results["freeze"]["decode"]["freeze_events"] > 0,
-        "normal_frame_diff_high": max(results["normal"]["decode"].get("frame_diff_mean", [0])) > 1,
-        "freeze_frame_diff_low": max(results["freeze"]["decode"].get("frame_diff_mean", [9])[1:] or [9]) < 0.5,
+        "black_detected": black["black_events"] > 0,
+        "black_not_confused_with_freeze": (
+            black["black_events"] > 0 and max(black.get("frame_luma", [99])) < 8
+        ),
+        "freeze_detected": (
+            freeze["freeze_events"] > 0 and bool(freeze_tail) and max(freeze_tail) < 0.5
+        ),
+        "freeze_not_black": freeze["black_events"] == 0,
+        "normal_frame_diff_high": max(
+            results["normal"]["decode"].get("frame_diff_mean", [0])
+        ) > 1,
+        "wrong_channel_actual_ocr_mismatch": (
+            results["wrong_channel"]["ocr_available"]
+            and results["wrong_channel"]["identity"] == "mismatch"
+        ),
+        "old_loop_actual_ocr_and_visual_repeat": (
+            results["old_loop"]["ocr_available"]
+            and results["old_loop"]["ocr_year_detected"]
+            and results["old_loop"]["loop_period_seconds"] == 3
+            and results["old_loop"]["liveness"] == "loop_or_old_suspect"
+        ),
+        "wrong_channel_not_frozen": results["wrong_channel"]["decode"]["freeze_events"] == 0,
+        "old_loop_not_frozen": results["old_loop"]["decode"]["freeze_events"] == 0,
     }
     results["_checks"] = checks
     results["_all_pass"] = all(checks.values())
-    (out / "selftest_results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2))
-    print(json.dumps(checks, indent=2)); print("all_pass", results["_all_pass"])
+    (out / "selftest_results.json").write_text(
+        json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    print(json.dumps(checks, indent=2))
+    print("all_pass", results["_all_pass"])
     return results
+
 
 if __name__ == "__main__":
     import sys

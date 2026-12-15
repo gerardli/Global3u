@@ -1,0 +1,69 @@
+name: iptv-offline-ci
+# Ordinary code commits run ONLY local/offline tests. No real IPTV address is contacted.
+on:
+  push:
+    branches:
+      - iptv-validate-stage3
+    paths:
+      - ".github/workflows/iptv-offline-ci.yml"
+      - ".github/workflows/iptv-validate.yml"
+      - "validate_lines.py"
+      - "egress_proxy.py"
+      - "channel_registry.json"
+      - "samples.json"
+      - "tests/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iptv-offline-ci
+  cancel-in-progress: true
+
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install system tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg tesseract-ocr tesseract-ocr-chi-sim > /dev/null
+
+      - name: Install isolated Python dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --disable-pip-version-check --quiet --upgrade pip
+          .venv/bin/python -m pip install --disable-pip-version-check --quiet numpy pillow
+
+      - name: Syntax check
+        run: |
+          .venv/bin/python -m py_compile \
+            validate_lines.py egress_proxy.py \
+            tests/test_validator.py tests/test_ssrf.py \
+            tests/test_hls_e2e.py tests/test_network_layer.py
+
+      - name: Offline tests only
+        env:
+          PYTHONWARNINGS: error::ResourceWarning
+          IPTV_REQUIRE_REPO_SAMPLES: "1"
+        run: .venv/bin/python -m unittest discover -s tests -v
+
+      - name: Detector self-test (synthetic local videos only)
+        run: .venv/bin/python validate_lines.py --selftest out/selftest
+
+      - name: Upload desensitized self-test result
+        uses: actions/upload-artifact@v4
+        with:
+          name: iptv-offline-ci-${{ github.run_id }}
+          path: out/selftest/selftest_results.json
+          retention-days: 14
+          if-no-files-found: error

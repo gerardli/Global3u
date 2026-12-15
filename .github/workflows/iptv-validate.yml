@@ -1,42 +1,12 @@
-name: iptv-validate
+name: iptv-validate (BLOCKED)
+# Real-stream validation is intentionally disabled pending network isolation review.
+# No push or schedule trigger and no network, checkout, or validation commands.
 on:
   workflow_dispatch:
-  push:
-    branches: [iptv-validate-stage3]
-    paths:
-    - ".github/workflows/iptv-validate.yml"
-    - "validate_lines.py"
-    - "channel_registry.json"
-    - "samples.json"
-    - "tests/**"
-permissions:
-  contents: read
-concurrency:
-  group: iptv-validate
-  cancel-in-progress: false
+permissions: {}
 jobs:
-  validate:
+  blocked:
+    if: ${{ false }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Install tools
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg tesseract-ocr tesseract-ocr-chi-sim > /dev/null
-          pip install -q numpy pillow
-      - name: Detector self-test (controlled samples)
-        run: python3 validate_lines.py --selftest out/selftest
-      - name: Validate 11 representative lines (fixed first round)
-        run: python3 validate_lines.py --registry channel_registry.json --samples samples.json --out out --egress github-actions-runner
-      - name: Upload desensitized results
-        uses: actions/upload-artifact@v4
-        with:
-          name: iptv-validation-${{ github.run_id }}
-          path: |
-            out/quality_records.json
-            out/selftest/selftest_results.json
-          retention-days: 14
-          if-no-files-found: error
+      - run: echo "Real-stream validation is blocked."
