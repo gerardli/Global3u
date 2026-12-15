@@ -7,15 +7,16 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import egress_proxy
 import validate_lines as v
 
-proxy, http, https, cert = sys.argv[1:]
+proxy, http, https, cert, untrusted = sys.argv[1:]
 v.PROXY_URL = proxy
 os.environ["SSL_CERT_FILE"] = cert
-egress_proxy.EXTRA_PORT_REASONS.update({int(p): "fixture" for p in (http, https)})
+egress_proxy.EXTRA_PORT_REASONS.update({int(p): "fixture" for p in (http, https, untrusted)})
 checks = {}
 direct = f"http://127.0.0.1:{http}/plain.ts"
 if sys.platform == "linux":
@@ -64,5 +65,26 @@ with tempfile.TemporaryDirectory() as folder:
             checks[scheme + path + "_preflight_denied"] = not v.preflight(base + path)["ok"]
             checks[scheme + path + "_probe_denied"] = not v.probe(base + path)["ok"]
             checks[scheme + path + "_decode_denied"] = not v.decode(base + path, folder, "bad")["ok"]
+    # Simulate a loader ignoring the policy, without editing a real library.
+    guarded = f"http://origin.test:{http}/policy-missing.ts"
+    with mock.patch.object(v, "_tls_policy", return_value=("UNUSED_TEST_VARIABLE", cert)):
+        for name, client in (("probe", v.probe), ("decode", lambda u: v.decode(u, folder, "absent"))):
+            try:
+                client(guarded)
+                checks["missing_policy_" + name] = False
+            except RuntimeError as exc:
+                checks["missing_policy_" + name] = str(exc) == "gnutls_policy_not_loaded"
+    for label, target in (("wrong", f"wrong.test:{https}"), ("untrusted", f"origin.test:{untrusted}"),
+                          ("valid", f"origin.test:{https}")):
+        allowed = label == "valid"
+        top = f"https://{target}/master.m3u8"
+        checks[f"tls_{label}_preflight"] = v.preflight(top)["ok"] == allowed
+        urls = {"root": top}
+        for scheme, port in (("http", http), ("https", https)):
+            for part in ("variant", "key", "segment"):
+                urls[f"{scheme}_{part}"] = f"{scheme}://origin.test:{port}/{label}-{part}.m3u8"
+        for part, url in urls.items():
+            checks[f"tls_{label}_{part}_probe"] = v.probe(url)["ok"] == allowed
+            checks[f"tls_{label}_{part}_decode"] = v.decode(url, folder, "tls")["ok"] == allowed
 checks["rebind_denied"] = v.preflight(f"http://rebind.test:{http}/forbidden").get("class") == "http_403"
 print(json.dumps(checks))

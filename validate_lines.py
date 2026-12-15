@@ -18,6 +18,10 @@ import shutil
 import socket
 import subprocess
 import time
+import sys
+import tempfile
+import functools
+import threading
 import urllib.error
 import urllib.request
 from urllib.parse import urljoin, urlparse
@@ -194,6 +198,38 @@ def preflight(url):
     return rec
 
 
+TLS_MARKER = b"global3u-gnutls-policy-ready\n"
+_TLS_LOCK = threading.Lock()
+
+
+@functools.lru_cache(maxsize=1)
+def _tls_policy():
+    # Build only for the media children. Never change the parent or system
+    # loader environment. Hold a private temporary directory for this run.
+    import atexit
+    directory = tempfile.TemporaryDirectory()
+    atexit.register(directory.cleanup)
+    source = pathlib.Path(__file__).resolve().with_name("tls_policy.c")
+    lib = pathlib.Path(directory.name) / "tls_policy.so"
+    if sys.platform == "darwin":
+        flags = ["-dynamiclib", "-L/opt/homebrew/opt/gnutls/lib", "-lgnutls"]
+        variable = "DYLD_INSERT_LIBRARIES"
+    elif sys.platform == "linux":
+        flags = ["-shared", "-Wl,-z,defs", "-l:libgnutls.so.30", "-ldl"]
+        variable = "LD_PRELOAD"
+    else:
+        raise RuntimeError("unsupported_tls_platform")
+    subprocess.run(["cc", "-fPIC", str(source), "-o", str(lib), *flags],
+                   capture_output=True, check=True, timeout=30)
+    for binary in ("ffprobe", "ffmpeg"):
+        check = subprocess.run([binary, "-version"], capture_output=True,
+                               timeout=10, env={**os.environ, variable: str(lib)})
+        if (check.returncode or b"--enable-gnutls" not in check.stdout or
+                TLS_MARKER not in check.stderr):
+            raise RuntimeError("required_gnutls_policy_unavailable")
+    return variable, str(lib)
+
+
 def run(cmd, timeout):
     """Run a child process with inherited proxy bypass variables removed."""
     t0 = time.time()
@@ -205,11 +241,20 @@ def run(cmd, timeout):
     ):
         env.pop(key, None)
     if PROXY_URL:
+        endpoint = PROXY_URL
+        if cmd[0] in ("ffmpeg", "ffprobe"):
+            with _TLS_LOCK:
+                variable, library = _tls_policy()
+            if not os.path.isfile(library):
+                raise RuntimeError("missing_gnutls_policy")
+            env[variable] = library
+            env["GLOBAL3U_TLS_PROXY"] = PROXY_URL
+            endpoint = "http://127.0.0.1:1"
         env.update({
-            "http_proxy": PROXY_URL,
-            "https_proxy": PROXY_URL,
-            "HTTP_PROXY": PROXY_URL,
-            "HTTPS_PROXY": PROXY_URL,
+            "http_proxy": endpoint,
+            "https_proxy": endpoint,
+            "HTTP_PROXY": endpoint,
+            "HTTPS_PROXY": endpoint,
             "no_proxy": "",
             "NO_PROXY": "",
             "all_proxy": "",
@@ -219,9 +264,25 @@ def run(cmd, timeout):
         process = subprocess.run(
             cmd, capture_output=True, text=True, timeout=timeout, env=env
         )
+        if PROXY_URL and cmd[0] in ("ffmpeg", "ffprobe") and TLS_MARKER.decode() not in process.stderr:
+            raise RuntimeError("gnutls_policy_not_loaded")
         return process.returncode, process.stdout, process.stderr, round(time.time() - t0, 2)
     except subprocess.TimeoutExpired:
         return None, "", "timeout", round(time.time() - t0, 2)
+
+
+def _network_options(url):
+    if not url.startswith(("http://", "https://")):
+        return []
+    options = ["-user_agent", UA, "-rw_timeout", "15000000"]
+    if url.startswith("http://"):
+        # CLI rejects an unused TLS option for plain HTTP. The GnuTLS
+        # policy still verifies HTTPS redirects and every HLS child.
+        return options
+    options += ["-tls_verify", "1"]
+    if os.environ.get("SSL_CERT_FILE"):
+        options += ["-ca_file", os.environ["SSL_CERT_FILE"]]
+    return options
 
 
 def probe(url):
@@ -229,10 +290,9 @@ def probe(url):
     if url.startswith(("http://", "https://")):
         require_proxy()
     whitelist = ["-protocol_whitelist", "http,https,httpproxy,tcp,tls,crypto"] if url.startswith("http") else []
-    network = ["-user_agent", UA, "-rw_timeout", "15000000"] if url.startswith("http") else []
-    proxy_option = ["-http_proxy", require_proxy()] if PROXY_URL else []
+    network = _network_options(url)
     rc, out, err, duration = run(
-        ["ffprobe", "-v", "error"] + whitelist + network + proxy_option +
+        ["ffprobe", "-v", "error"] + whitelist + network +
         ["-show_streams", "-show_format", "-of", "json", url],
         25,
     )
@@ -308,10 +368,9 @@ def decode(url, frame_dir, slug):
 
     pattern = str(frame_dir / f"{slug}_%d.jpg")
     whitelist = ["-protocol_whitelist", "http,https,httpproxy,tcp,tls,crypto"] if url.startswith("http") else []
-    network = ["-user_agent", UA, "-rw_timeout", "15000000"] if url.startswith("http") else []
-    proxy_option = ["-http_proxy", require_proxy()] if PROXY_URL else []
+    network = _network_options(url)
     command = (
-        ["ffmpeg", "-v", "info"] + whitelist + network + proxy_option +
+        ["ffmpeg", "-v", "info"] + whitelist + network +
         ["-i", url, "-t", "12", "-filter_complex",
          "[0:v]scale=320:-2,blackdetect=d=1:pix_th=0.10,"
          "freezedetect=n=-60dB:d=3,split[a][b];"
@@ -633,6 +692,7 @@ def _validate_isolated(proxy_url):
     global PROXY_URL
     PROXY_URL = proxy_url
     require_proxy()
+    _tls_policy()
     with concurrent.futures.ThreadPoolExecutor(
         max_workers=max(1, min(args.max_parallel, 4))
     ) as executor:

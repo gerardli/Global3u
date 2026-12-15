@@ -59,6 +59,8 @@ class Origin(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.server.hits.append(self.path)
+        if self.headers.get("Host", "").split(":")[0] == "wrong.test":
+            self.server.hits.append("wrong_host_request")
         port = self.server.trap_port
         bad = f"http://127.0.0.1:{port}/forbidden"
         if self.path in ("/start", "/redirect"):
@@ -77,6 +79,12 @@ class Origin(http.server.BaseHTTPRequestHandler):
             "/bad-seg.m3u8": media_header + segment.replace("part.ts", bad + ".ts"),
             "/part.ts": cipher, "/key.bin": key, "/plain.ts": plain,
         }
+        for label, endpoint in getattr(self.server, "targets", {}).items():
+            routes[f"/{label}-variant.m3u8"] = routes["/master.m3u8"].replace(
+                "level.m3u8", endpoint + "/level.m3u8")
+            for name, part in (("key", "key.bin"), ("segment", "part.ts")):
+                routes[f"/{label}-{name}.m3u8"] = routes["/level.m3u8"].replace(
+                    part, endpoint + "/" + part)
         data = routes.get(self.path)
         if data is None:
             self.send_error(404)
@@ -110,11 +118,18 @@ class TestNetns(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             cert = pathlib.Path(folder) / "ca.pem"
             payload = media()
-            with serve(payload) as http, serve(payload, tls_context(cert)) as https:
-                self.exercise(http, https, cert)
+            other = pathlib.Path(folder) / "untrusted.pem"
+            with (serve(payload) as http, serve(payload, tls_context(cert)) as https,
+                  serve(payload, tls_context(other)) as untrusted):
+                https.targets = http.targets = {
+                    "wrong": f"https://wrong.test:{https.server_port}",
+                    "untrusted": f"https://origin.test:{untrusted.server_port}",
+                    "valid": f"https://origin.test:{https.server_port}",
+                }
+                self.exercise(http, https, untrusted, cert)
 
-    def exercise(self, http, https, cert):
-        http.trap_port = https.trap_port = http.server_port
+    def exercise(self, http, https, untrusted, cert):
+        http.trap_port = https.trap_port = untrusted.trap_port = http.server_port
         # Positive control for the exact direct URL used inside the namespace.
         direct = f"http://127.0.0.1:{http.server_port}/plain.ts"
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(direct, timeout=5) as r:
@@ -130,7 +145,7 @@ class TestNetns(unittest.TestCase):
         rebind = []
 
         def controlled(host):
-            if host == "origin.test":
+            if host in ("origin.test", "wrong.test"):
                 return socket.AF_INET, "127.0.0.1"
             if host == "rebind.test":
                 rebind.append(1)
@@ -141,8 +156,8 @@ class TestNetns(unittest.TestCase):
             return original("127.0.0.1")
 
         client = str(pathlib.Path(__file__).with_name("network_client.py").resolve())
-        args = [str(http.server_port), str(https.server_port), str(cert)]
-        ports = {s.server_port: "loopback fixture" for s in (http, https)}
+        args = [str(http.server_port), str(https.server_port), str(cert), str(untrusted.server_port)]
+        ports = {s.server_port: "loopback fixture" for s in (http, https, untrusted)}
         proxy.AUDIT.clear()
         with mock.patch.object(proxy, "resolve_public", controlled), \
                 mock.patch.dict(proxy.EXTRA_PORT_REASONS, ports):
@@ -157,22 +172,32 @@ class TestNetns(unittest.TestCase):
                                             capture_output=True, check=True, timeout=120).stdout
         checks = json.loads(result)
         print("ISOLATION", json.dumps(checks, sort_keys=True), flush=True)
-        required = {"rebind_denied"}
+        required = {"rebind_denied", "missing_policy_decode", "missing_policy_probe"}
         if sys.platform == "linux":
             required.update({"lo_only", "unix_denied", "AF_INET", "AF_INET6",
                              "ffmpeg_direct_denied", "ffprobe_direct_denied", "urllib_direct_denied"})
         for scheme in ("http", "https"):
             required.update(scheme + suffix for suffix in
                             ("_probe_hls", "_decode_hls", "_redirect_preflight", "_media_preflight"))
-        self.assertTrue(required.issubset(checks))
+        tls_keys = {f"tls_{label}_preflight" for label in ("valid", "wrong", "untrusted")}
+        parts = ["root"] + [f"{s}_{p}" for s in ("http", "https")
+                            for p in ("variant", "segment", "key")]
+        tls_keys.update(f"tls_{label}_{part}_{client}"
+                        for label in ("valid", "wrong", "untrusted") for part in parts
+                        for client in ("probe", "decode"))
+        self.assertTrue((required | tls_keys).issubset(checks))
+        print("TLS checks", sum(checks[k] for k in tls_keys), "/", len(tls_keys))
         for name, success in checks.items():
             self.assertTrue(success, name)
+        self.assertEqual(untrusted.hits, [])
         self.assertEqual(len(rebind), 2)
         for origin in (http, https):
             for path in ("/start", "/master.m3u8", "/level.m3u8", "/key.bin", "/part.ts"):
                 self.assertIn(path, origin.hits)
             for path in ("/redirect", "/bad-key.m3u8", "/bad-seg.m3u8"):
                 self.assertGreaterEqual(origin.hits.count(path), 3)
+            self.assertNotIn("/policy-missing.ts", origin.hits)
+            self.assertNotIn("wrong_host_request", origin.hits)
             self.assertNotIn("/plain.ts", origin.hits)
             self.assertFalse(any(p.startswith("/forbidden") for p in origin.hits))
         self.assertGreaterEqual(proxy.AUDIT["reject:non_public_ip"], 14)
