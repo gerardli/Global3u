@@ -10,7 +10,6 @@ import argparse
 import concurrent.futures
 import datetime
 import hashlib
-import ipaddress
 import json
 import os
 import pathlib
@@ -55,26 +54,19 @@ def require_proxy():
 
 
 def host_is_public(host):
-    if not host:
+    """Check every target through the proxy; clients have no DNS route."""
+    if not host or any(ord(c) <= 32 or ord(c) == 127 for c in host):
         return False, "invalid_host"
+    proxy = urlparse(require_proxy())
     try:
-        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
-    except socket.gaierror:
+        with socket.create_connection((proxy.hostname, proxy.port), timeout=15) as sock:
+            sock.sendall(b"CHECK " + host.encode("idna") + b" HTTP/1.1\r\n\r\n")
+            with sock.makefile("rb") as response:
+                if response.readline(256).startswith(b"HTTP/1.1 204 "):
+                    return True, "ok"
+    except (OSError, UnicodeError):
         return False, "dns_fail"
-    if not infos:
-        return False, "dns_empty"
-    for info in infos:
-        try:
-            ip = ipaddress.ip_address(info[4][0].split("%", 1)[0])
-        except ValueError:
-            return False, "invalid_dns_answer"
-        if (
-            not ip.is_global or ip.is_private or ip.is_loopback
-            or ip.is_link_local or ip.is_multicast or ip.is_reserved
-            or ip.is_unspecified
-        ):
-            return False, "non_public_ip"
-    return True, "ok"
+    return False, "target_rejected"
 
 
 class GuardedRedirect(urllib.request.HTTPRedirectHandler):
@@ -136,7 +128,9 @@ def preflight(url):
             body = response.read(MAX_MANIFEST + 1)
             content_type = response.headers.get("Content-Type", "")
             status = response.status
+            url = response.geturl()
     except urllib.error.HTTPError as exc:
+        exc.close()
         return {"ok": False, "class": f"http_{exc.code}",
                 "seconds": round(time.time() - t0, 2)}
     except Exception as exc:
@@ -234,7 +228,7 @@ def probe(url):
     """L2: ffprobe metadata. Remote URLs require the egress proxy."""
     if url.startswith(("http://", "https://")):
         require_proxy()
-    whitelist = ["-protocol_whitelist", "http,https,tcp,tls,crypto"] if url.startswith("http") else []
+    whitelist = ["-protocol_whitelist", "http,https,httpproxy,tcp,tls,crypto"] if url.startswith("http") else []
     network = ["-user_agent", UA, "-rw_timeout", "15000000"] if url.startswith("http") else []
     proxy_option = ["-http_proxy", require_proxy()] if PROXY_URL else []
     rc, out, err, duration = run(
@@ -313,7 +307,7 @@ def decode(url, frame_dir, slug):
         old_frame.unlink()
 
     pattern = str(frame_dir / f"{slug}_%d.jpg")
-    whitelist = ["-protocol_whitelist", "http,https,tcp,tls,crypto"] if url.startswith("http") else []
+    whitelist = ["-protocol_whitelist", "http,https,httpproxy,tcp,tls,crypto"] if url.startswith("http") else []
     network = ["-user_agent", UA, "-rw_timeout", "15000000"] if url.startswith("http") else []
     proxy_option = ["-http_proxy", require_proxy()] if PROXY_URL else []
     command = (
@@ -616,7 +610,7 @@ def sanitize_record(record):
     return _sanitize(record)
 
 
-def main():
+def _validate_isolated(proxy_url):
     parser = argparse.ArgumentParser()
     parser.add_argument("--registry", required=True)
     parser.add_argument("--samples", required=True)
@@ -636,21 +630,16 @@ def main():
     frame_dir = out_dir / "frames"
     frame_dir.mkdir(parents=True, exist_ok=True)
 
-    from egress_proxy import EgressProxy
-
     global PROXY_URL
-    with EgressProxy() as proxy:
-        PROXY_URL = proxy.url
-        try:
-            with concurrent.futures.ThreadPoolExecutor(
-                max_workers=max(1, min(args.max_parallel, 4))
-            ) as executor:
-                results = list(executor.map(
-                    lambda sample: validate_one(sample, registry, frame_dir, args.egress),
-                    samples,
-                ))
-        finally:
-            PROXY_URL = None
+    PROXY_URL = proxy_url
+    require_proxy()
+    with concurrent.futures.ThreadPoolExecutor(
+        max_workers=max(1, min(args.max_parallel, 4))
+    ) as executor:
+        results = list(executor.map(
+            lambda sample: validate_one(sample, registry, frame_dir, args.egress),
+            samples,
+        ))
 
     safe_results = [sanitize_record(record) for record in results]
     (out_dir / "quality_records.json").write_text(
@@ -829,4 +818,5 @@ if __name__ == "__main__":
         result = selftest(sys.argv[sys.argv.index("--selftest") + 1])
         sys.exit(0 if result["_all_pass"] else 1)
     else:
-        main()
+        from isolated_runner import run_isolated
+        run_isolated(sys.argv[1:])

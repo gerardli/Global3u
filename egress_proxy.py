@@ -111,7 +111,11 @@ class _Handler(socketserver.StreamRequestHandler):
                 return self._deny(431)
 
             method = method.upper()
-            if method == "CONNECT":
+            if method == "CHECK":
+                # DNS policy preflight only. Never connect or return addresses.
+                resolve_public(target)
+                self.wfile.write(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+            elif method == "CONNECT":
                 host, sep, port_text = target.rpartition(":")
                 if not sep:
                     return self._deny(400)
@@ -271,8 +275,15 @@ class _ThreadingProxyServer(socketserver.ThreadingTCPServer):
 
 
 class EgressProxy:
-    def __init__(self):
-        self.server = _ThreadingProxyServer(("127.0.0.1", 0), _Handler)
+    def __init__(self, listener=None):
+        self.server = _ThreadingProxyServer(
+            ("127.0.0.1", 0), _Handler, bind_and_activate=listener is None
+        )
+        if listener is not None:
+            self.server.socket.close()
+            self.server.socket = listener
+            self.server.server_address = listener.getsockname()
+        self.external_listener = listener is not None
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(
             target=self.server.serve_forever, kwargs={"poll_interval": 0.05},
@@ -306,7 +317,8 @@ class EgressProxy:
     def __enter__(self):
         self.thread.start()
         try:
-            self.health_check()
+            if not self.external_listener:
+                self.health_check()
         except Exception:
             self.server.shutdown()
             self.server.server_close()
