@@ -237,6 +237,12 @@ def main():
     out = pathlib.Path(a.out); frames = out / "frames"; frames.mkdir(parents=True, exist_ok=True)
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, min(a.max_parallel, 4))) as ex:
         results = list(ex.map(lambda s: validate_one(s, registry, frames, a.egress), samples))
+    # Desensitize before writing: drop raw stream URLs and raw OCR text.
+    for r in results:
+        url = r.pop("url", "")
+        r["url_sha256"] = hashlib.sha256(url.encode()).hexdigest()[:16]
+        if isinstance(r.get("L5_ocr"), dict):
+            r["L5_ocr"].pop("text", None)
     (out / "quality_records.json").write_text(json.dumps(results, ensure_ascii=False, indent=2))
     for r in results:
         print(r["channel"], r["rank"], r["verdict"], r["confidence"])
@@ -304,7 +310,8 @@ def liveness(channel, ocr, tested_at_iso, manifest_pdt=None):
                 score -= 3; reasons.append(f"manifest PDT stale by {int(age)}s")
         except ValueError:
             pass
-    verdict = "live_likely" if score >= 4  # clock+logo alone (3) is NOT enough else ("loop_or_old_suspect" if score <= -2 else "inconclusive")
+    # clock+logo alone (score 3) is NOT enough to call it live
+    verdict = "live_likely" if score >= 4 else ("loop_or_old_suspect" if score <= -2 else "inconclusive")
     return {"verdict": verdict, "score": score, "reasons": reasons}
 
 def selftest(out_dir):
