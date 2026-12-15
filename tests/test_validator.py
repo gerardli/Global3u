@@ -124,6 +124,12 @@ class TestDesensitization(unittest.TestCase):
     def test_five_controlled_samples(self):
         with tempfile.TemporaryDirectory() as directory:
             results = validator.selftest(directory)
+        old = results["old_loop"]
+        self.assertTrue(old["ocr_available"])
+        self.assertEqual(old["ocr_years"], ["2025"])
+        self.assertIn("on_screen_year_is_old", old["liveness_reasons"])
+        self.assertIn("repeated_visual_cycle_3s", old["liveness_reasons"])
+        self.assertEqual(old["final_verdict"], "loop_or_old_suspect")
         self.assertTrue(results["_all_pass"], results["_checks"])
         for name in ("normal", "black", "freeze", "wrong_channel", "old_loop"):
             self.assertIn(name, results)

@@ -661,11 +661,11 @@ def main():
     print("saved quality_records.json")
 
 
-def _drawtext(text, fontsize=48):
+def _drawtext(text, fontsize, y):
     escaped = text.replace("\\", r"\\").replace(":", r"\:").replace("'", r"\\'")
     return (
         f"drawtext=text='{escaped}':fontsize={fontsize}:fontcolor=white:"
-        "box=1:boxcolor=black@1.0:x=18:y=h/2"
+        f"box=1:boxcolor=black@1.0:boxborderw=10:x=(w-text_w)/2:y={y}"
     )
 
 
@@ -705,7 +705,10 @@ def _generate_selftest_video(name, output):
         filters = []
         for index, phase in enumerate(("A", "B", "C", "A", "B", "C")):
             filters.append(
-                f"[{index}:v]{_drawtext('TVBS NEWS 2025 ' + phase, 76)}[v{index}]"
+                # Keep the year on its own line. Default font metrics differ
+                # between platforms and a long line can clip its last digits.
+                f"[{index}:v]{_drawtext('TVBS NEWS ' + phase, 58, 65)},"
+                f"{_drawtext('2025', 88, 190)}[v{index}]"
             )
         labels = "".join(f"[v{i}]" for i in range(6))
         filters.append(f"{labels}concat=n=6:v=1:a=0,format=yuv420p[v]")
@@ -765,6 +768,18 @@ def selftest(out_dir):
             ),
         }
 
+        if name == "old_loop":
+            results[name].update({
+                "ocr_years": sorted(set(ocr.get("dates", []))),
+                "liveness_reasons": liveness_result["reasons"],
+                "final_verdict": verdict({
+                    "L3_decode": decoded, "L5_channel_identity": identity,
+                    "L5_liveness": liveness_result,
+                })[0],
+            })
+
+    old = results["old_loop"]
+    print(json.dumps({"old_loop": old}, sort_keys=True))
     black = results["black"]["decode"]
     freeze = results["freeze"]["decode"]
     freeze_diffs = freeze.get("frame_diff_mean", [])
@@ -789,6 +804,9 @@ def selftest(out_dir):
         "old_loop_actual_ocr_and_visual_repeat": (
             results["old_loop"]["ocr_available"]
             and results["old_loop"]["ocr_year_detected"]
+            and old["ocr_years"] == ["2025"]
+            and "on_screen_year_is_old" in old["liveness_reasons"]
+            and old["final_verdict"] == "loop_or_old_suspect"
             and results["old_loop"]["loop_period_seconds"] == 3
             and results["old_loop"]["liveness"] == "loop_or_old_suspect"
         ),
@@ -808,6 +826,7 @@ def selftest(out_dir):
 if __name__ == "__main__":
     import sys
     if "--selftest" in sys.argv:
-        selftest(sys.argv[sys.argv.index("--selftest") + 1])
+        result = selftest(sys.argv[sys.argv.index("--selftest") + 1])
+        sys.exit(0 if result["_all_pass"] else 1)
     else:
         main()
