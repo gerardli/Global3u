@@ -3,7 +3,12 @@ on:
   workflow_dispatch:
   push:
     branches: [iptv-validate-stage3]
-    paths: [".github/workflows/iptv-validate.yml"]
+    paths:
+    - ".github/workflows/iptv-validate.yml"
+    - "validate_lines.py"
+    - "channel_registry.json"
+    - "samples.json"
+    - "tests/**"
 permissions:
   contents: read
 concurrency:
