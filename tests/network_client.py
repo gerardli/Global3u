@@ -65,6 +65,14 @@ with tempfile.TemporaryDirectory() as folder:
             checks[scheme + path + "_preflight_denied"] = not v.preflight(base + path)["ok"]
             checks[scheme + path + "_probe_denied"] = not v.probe(base + path)["ok"]
             checks[scheme + path + "_decode_denied"] = not v.decode(base + path, folder, "bad")["ok"]
+    interrupted = v.decode(f"http://origin.test:{http}/truncated.ts", require_full=True)
+    checks["network_cutoff"] = not interrupted["ok"] and interrupted["error_class"] in (
+        "network_interrupted", "insufficient_frames", "decode_failed", "invalid_media")
+    checks["flv_header"] = v.preflight(f"http://origin.test:{http}/live.flv").get("kind") == "flv_stream"
+    partial = v.validate_one({"channel": "CCTV-1"}, {"url": f"https://origin.test:{https}/master.m3u8"})
+    checks["partial_decode"] = (
+        partial["L3_decode"]["error_class"] == "insufficient_frames"
+        and partial["verdict"] == "decode_incomplete" and partial["identity_evidence"]["checked"] > 0)
     # Simulate a loader ignoring the policy, without editing a real library.
     guarded = f"http://origin.test:{http}/policy-missing.ts"
     with mock.patch.object(v, "_tls_policy", return_value=("UNUSED_TEST_VARIABLE", cert)):

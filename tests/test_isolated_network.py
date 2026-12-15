@@ -69,6 +69,15 @@ class Origin(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             return
         plain, cipher, key, iv = self.server.media
+        if self.path in ("/truncated.ts", "/live.flv"):
+            # Source closes while advertising more bytes. The FLV signature
+            # alone is sufficient for preflight, never a playback confirmation.
+            part = plain[:len(plain) // 2] if self.path.endswith(".ts") else b"FLV" + bytes(4093)
+            self.send_response(200)
+            self.send_header("Content-Length", str(8 * 1024 * 1024))
+            self.end_headers()
+            self.wfile.write(part)
+            return
         media_header = "#EXTM3U\n#EXT-X-TARGETDURATION:3\n"
         key_tag = f'#EXT-X-KEY:METHOD=AES-128,URI="key.bin",IV=0x{iv}\n'
         segment = "#EXTINF:3,\npart.ts\n#EXT-X-ENDLIST\n"
@@ -172,7 +181,7 @@ class TestNetns(unittest.TestCase):
                                             capture_output=True, check=True, timeout=120).stdout
         checks = json.loads(result)
         print("ISOLATION", json.dumps(checks, sort_keys=True), flush=True)
-        required = {"rebind_denied", "missing_policy_decode", "missing_policy_probe"}
+        required = {"network_cutoff", "partial_decode", "flv_header", "rebind_denied", "missing_policy_decode", "missing_policy_probe"}
         if sys.platform == "linux":
             required.update({"lo_only", "unix_denied", "AF_INET", "AF_INET6",
                              "ffmpeg_direct_denied", "ffprobe_direct_denied", "urllib_direct_denied"})
@@ -190,6 +199,8 @@ class TestNetns(unittest.TestCase):
         for name, success in checks.items():
             self.assertTrue(success, name)
         self.assertEqual(untrusted.hits, [])
+        self.assertIn("/truncated.ts", http.hits)
+        self.assertIn("/live.flv", http.hits)
         self.assertEqual(len(rebind), 2)
         for origin in (http, https):
             for path in ("/start", "/master.m3u8", "/level.m3u8", "/key.bin", "/part.ts"):

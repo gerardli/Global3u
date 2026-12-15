@@ -7,6 +7,9 @@ proof that a channel is live or that a particular television can play it.
 from __future__ import annotations
 
 import argparse
+import io
+import ssl
+import http.client
 import concurrent.futures
 import datetime
 import hashlib
@@ -57,6 +60,15 @@ def require_proxy():
     return PROXY_URL
 
 
+PROXY_ERRORS = {"non_public_ip", "invalid_host", "dns_empty", "dns_fail",
+                "invalid_dns_answer", "port_not_allowed", "network_timeout",
+                "connection_failed", "proxy_error"}
+POLICY_ERRORS = {"non_public_ip", "invalid_host", "port_not_allowed", "invalid_port",
+                 "userinfo_not_allowed", "bad_scheme", "child_target_rejected",
+                 "too_many_redirects", "manifest_too_large", "protocol_rejected",
+                 "invalid_dns_answer", "target_rejected"}
+
+
 def host_is_public(host):
     """Check every target through the proxy; clients have no DNS route."""
     if not host or any(ord(c) <= 32 or ord(c) == 127 for c in host):
@@ -68,6 +80,9 @@ def host_is_public(host):
             with sock.makefile("rb") as response:
                 if response.readline(256).startswith(b"HTTP/1.1 204 "):
                     return True, "ok"
+                reason = http.client.parse_headers(response).get("X-Global3u-Error")
+                if reason in PROXY_ERRORS:
+                    return False, reason
     except (OSError, UnicodeError):
         return False, "dns_fail"
     return False, "target_rejected"
@@ -99,6 +114,10 @@ class GuardedRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def http_error(status):
+    return f"http_{status}" if 100 <= status <= 599 else "http_nonstandard"
+
+
 def preflight(url):
     """L1: manifest preflight. Remote access is impossible without the proxy."""
     require_proxy()
@@ -127,22 +146,54 @@ def preflight(url):
     ]
     opener = urllib.request.build_opener(*handlers)
     req = urllib.request.Request(url, headers={"User-Agent": UA})
+    status = None
     try:
         with opener.open(req, timeout=15) as response:
-            body = response.read(MAX_MANIFEST + 1)
-            content_type = response.headers.get("Content-Type", "")
             status = response.status
             url = response.geturl()
+            # Continuous FLV/TS inputs are not oversized manifests. Read only
+            # the signature; keep the original hard size limit for playlists.
+            body = response.read(4096)
+            if body.startswith(b"FLV"):
+                kind = "flv_stream"
+            elif len(body) >= 377 and body[0] == body[188] == body[376] == 0x47:
+                kind = "mpegts"
+            else:
+                kind = "unknown_payload"
+                body += response.read(MAX_MANIFEST + 1 - len(body))
     except urllib.error.HTTPError as exc:
+        marker = exc.headers.get("X-Global3u-Error")
         exc.close()
-        return {"ok": False, "class": f"http_{exc.code}",
+        return {"ok": False, "class": http_error(exc.code), "status": exc.code,
+                "proxy_error": marker if marker in PROXY_ERRORS else None,
                 "seconds": round(time.time() - t0, 2)}
-    except Exception as exc:
-        return {"ok": False, "class": f"connect_error:{type(exc).__name__}",
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        cause = getattr(exc, "reason", exc)
+        why = "connection_failed"
+        if isinstance(cause, str) and cause in POLICY_ERRORS | PROXY_ERRORS:
+            why = cause
+        elif isinstance(cause, ssl.SSLCertVerificationError):
+            why = "tls_certificate_rejected"
+        elif isinstance(cause, ssl.SSLError):
+            why = "tls_error"
+        elif isinstance(cause, TimeoutError):
+            why = "network_timeout"
+        elif isinstance(cause, (http.client.RemoteDisconnected, http.client.IncompleteRead,
+                                ConnectionResetError)):
+            why = "network_interrupted"
+        elif isinstance(cause, ConnectionRefusedError):
+            why = "connection_refused"
+        elif isinstance(cause, ValueError):
+            why = "invalid_target"
+        return {"ok": False, "class": why, "status": status,
                 "seconds": round(time.time() - t0, 2)}
 
-    rec = {"ok": status == 200, "status": status, "content_type": content_type,
+    rec = {"ok": status == 200, "status": status, "kind": kind,
            "bytes_read": len(body), "seconds": round(time.time() - t0, 2)}
+    if status != 200:
+        rec["class"] = http_error(status)
+    if kind in ("flv_stream", "mpegts"):
+        return rec
     if len(body) > MAX_MANIFEST:
         rec.update(ok=False, **{"class": "manifest_too_large"})
         return rec
@@ -159,7 +210,8 @@ def preflight(url):
                 child_urls.add(urljoin(url, match.group(1) or match.group(2)))
 
         rejected = 0
-        for child_url in child_urls:
+        host_checks = {}
+        for child_url in sorted(child_urls):
             child = urlparse(child_url)
             if child.scheme not in ("http", "https") or not child.hostname:
                 rejected += 1
@@ -175,8 +227,11 @@ def preflight(url):
             if not port_allowed(child_port, child.scheme):
                 rejected += 1
                 continue
-            ok_child, _ = host_is_public(child.hostname)
+            if child.hostname not in host_checks:
+                host_checks[child.hostname] = host_is_public(child.hostname)
+            ok_child, reason = host_checks[child.hostname]
             if not ok_child:
+                rec["child_error"] = reason
                 rejected += 1
 
         rec["child_url_count"] = len(child_urls)
@@ -188,13 +243,10 @@ def preflight(url):
         rec["variants"] = text.count("#EXT-X-STREAM-INF")
         rec["segments"] = text.count("#EXTINF")
         sequence = re.search(r"#EXT-X-MEDIA-SEQUENCE:(\d+)", text)
-        rec["media_sequence"] = int(sequence.group(1)) if sequence else None
+        sequence = int(sequence[1]) if sequence and len(sequence[1]) <= 19 else None
+        rec["media_sequence"] = sequence if sequence is not None and sequence < 2**63 else None
         pdts = re.findall(r"#EXT-X-PROGRAM-DATE-TIME:(\S+)", text)
         rec["program_date_time"] = pdts[-1] if pdts else None
-    elif body[:3] == b"FLV":
-        rec["kind"] = "flv_stream"
-    else:
-        rec["kind"] = "unknown_payload"
     return rec
 
 
@@ -260,15 +312,22 @@ def run(cmd, timeout):
             "all_proxy": "",
             "ALL_PROXY": "",
         })
+    pipe_frames = "image2pipe" in cmd
     try:
         process = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout, env=env
+            cmd, capture_output=True, timeout=timeout, env=env
         )
-        if PROXY_URL and cmd[0] in ("ffmpeg", "ffprobe") and TLS_MARKER.decode() not in process.stderr:
+        stderr = process.stderr.decode("utf-8", "replace")
+        if PROXY_URL and cmd[0] in ("ffmpeg", "ffprobe") and TLS_MARKER.decode() not in stderr:
             raise RuntimeError("gnutls_policy_not_loaded")
-        return process.returncode, process.stdout, process.stderr, round(time.time() - t0, 2)
-    except subprocess.TimeoutExpired:
-        return None, "", "timeout", round(time.time() - t0, 2)
+        stdout = process.stdout if pipe_frames else process.stdout.decode("utf-8", "replace")
+        return process.returncode, stdout, stderr, round(time.time() - t0, 2)
+    except subprocess.TimeoutExpired as exc:
+        if PROXY_URL and cmd[0] in ("ffmpeg", "ffprobe") and TLS_MARKER not in (exc.stderr or b""):
+            raise RuntimeError("gnutls_policy_not_loaded") from None
+        # Preserve only complete, in-memory images and transient progress for diagnostics.
+        return (None, (exc.stdout or b"") if pipe_frames else "",
+                (exc.stderr or b"").decode("utf-8", "replace"), round(time.time() - t0, 2))
 
 
 def _network_options(url):
@@ -285,6 +344,26 @@ def _network_options(url):
     return options
 
 
+def media_error(rc, stderr, fallback):
+    if rc is None:
+        return "timeout"
+    for pattern, label in (
+        (r"Decoder .* not found|Unknown decoder|unsupported codec", "unsupported_codec"),
+        (r"certificate|TLS fatal alert|handshake failed", "tls_error"),
+        (r"Connection reset|stream ends prematurely|connection closed|partial file|broken pipe",
+         "network_interrupted"),
+        (r"Connection timed out|Operation timed out", "network_timeout"),
+        (r"Connection refused", "connection_refused"),
+        (r"Invalid data found", "invalid_media"),
+        (r"matches no streams|does not contain any stream", "no_video"),
+        (r"Protocol .* not on whitelist", "protocol_rejected"),
+    ):
+        if re.search(pattern, stderr, re.I):
+            return label
+    code = re.search(r"(?:HTTP error|Server returned) ([45][0-9]{2})", stderr)
+    return "http_" + code[1] if code else fallback
+
+
 def probe(url):
     """L2: ffprobe metadata. Remote URLs require the egress proxy."""
     if url.startswith(("http://", "https://")):
@@ -293,15 +372,16 @@ def probe(url):
     network = _network_options(url)
     rc, out, err, duration = run(
         ["ffprobe", "-v", "error"] + whitelist + network +
-        ["-show_streams", "-show_format", "-of", "json", url],
+        ["-show_entries", "stream=codec_type,codec_name,width,height,avg_frame_rate,channels",
+         "-of", "json", url],
         25,
     )
-    rec = {"ok": rc == 0, "seconds": duration}
+    rec = {"ok": rc == 0, "seconds": duration, "timed_out": rc is None, "error_class": None}
     if rc == 0:
         try:
             data = json.loads(out)
         except json.JSONDecodeError:
-            return {"ok": False, "seconds": duration, "error_class": "invalid_probe_json"}
+            return dict(rec, ok=False, error_class="invalid_probe_json")
         videos = [s for s in data.get("streams", []) if s.get("codec_type") == "video"]
         audios = [s for s in data.get("streams", []) if s.get("codec_type") == "audio"]
         if videos:
@@ -312,11 +392,13 @@ def probe(url):
                 "height": video.get("height"),
                 "fps": video.get("avg_frame_rate"),
             }
+        else:
+            rec.update(ok=False, error_class="no_video")
         if audios:
             audio = audios[0]
             rec["audio"] = {"codec": audio.get("codec_name"), "channels": audio.get("channels")}
     else:
-        rec["error_class"] = "timeout" if rc is None else "probe_failed"
+        rec["error_class"] = media_error(rc, err, "probe_failed")
     return rec
 
 
@@ -357,55 +439,60 @@ def detect_repeated_loop(frame_paths, repeat_threshold=1.5, phase_threshold=4.0)
     return None
 
 
-def decode(url, frame_dir, slug):
-    """L3/L4: 12-second decode; frame sampling at 1fps supports loop analysis."""
+TARGET_SECONDS = 12
+DECODE_TIMEOUT = 45
+
+
+def decode(url, frame_dir=None, slug=None, *, images=None, require_full=False):
+    """Bound the entire input, including audio and nullsink. Keep frames in RAM only.
+
+    Short finite detector fixtures can end cleanly. Live validation additionally
+    requires a full 12-frame window. The positional arguments are retained for
+    callers of the original API, but no image files are created.
+    """
     if url.startswith(("http://", "https://")):
         require_proxy()
-    frame_dir = pathlib.Path(frame_dir)
-    frame_dir.mkdir(parents=True, exist_ok=True)
-    for old_frame in frame_dir.glob(f"{slug}_*.jpg"):
-        old_frame.unlink()
-
-    pattern = str(frame_dir / f"{slug}_%d.jpg")
     whitelist = ["-protocol_whitelist", "http,https,httpproxy,tcp,tls,crypto"] if url.startswith("http") else []
-    network = _network_options(url)
     command = (
-        ["ffmpeg", "-v", "info"] + whitelist + network +
-        ["-i", url, "-t", "12", "-filter_complex",
-         "[0:v]scale=320:-2,blackdetect=d=1:pix_th=0.10,"
-         "freezedetect=n=-60dB:d=3,split[a][b];"
-         "[a]fps=1[frames];[b]nullsink",
-         "-map", "[frames]", "-f", "image2", pattern,
+        ["ffmpeg", "-nostdin", "-nostats", "-v", "info", "-progress", "pipe:2"] +
+        whitelist + _network_options(url) +
+        ["-t", str(TARGET_SECONDS), "-i", url, "-t", str(TARGET_SECONDS), "-filter_complex",
+         "[0:v]split[q][v];[q]scale=320:-2,blackdetect=d=1:pix_th=0.10,"
+         "freezedetect=n=-60dB:d=3,nullsink;"
+         "[v]fps=1,scale=w=960:h=540:force_original_aspect_ratio=decrease:force_divisible_by=2[frames]",
+         "-map", "[frames]", "-frames:v", str(TARGET_SECONDS),
+         "-c:v", "mjpeg", "-threads:v", "1", "-q:v", "3", "-f", "image2pipe", "pipe:1",
          "-map", "0:a?", "-af", "volumedetect", "-f", "null", "-"]
     )
-    rc, _stdout, stderr, duration = run(command, 45)
-    frames = sorted(
-        frame_dir.glob(f"{slug}_*.jpg"),
-        key=lambda path: int(re.search(r"_(\d+)\.jpg$", path.name).group(1)),
-    )
-    times = re.findall(r"time=(\d+):(\d+):([\d.]+)", stderr)
-    decoded = (
-        round(int(times[-1][0]) * 3600 + int(times[-1][1]) * 60 + float(times[-1][2]), 1)
-        if times else 0
-    )
-    if rc == 0:
-        error_class = None
-    elif rc is None:
-        error_class = "timeout"
-    elif re.search(r"(?:Decoder .* not found|Unknown decoder)", stderr, re.I):
-        error_class = "unsupported_codec"
+    rc, payload, stderr, duration = run(command, DECODE_TIMEOUT)
+    # FFmpeg's MJPEG encoder emits back-to-back JPEGs. Exclude truncated tails.
+    frames = [io.BytesIO(chunk + b"\xff\xd9") for chunk in payload.split(b"\xff\xd9")[:-1]
+              if chunk.startswith(b"\xff\xd8")]
+    if images is not None:
+        images.extend(frames)
+    progress = re.findall(r"^out_time_us=(\d+)", stderr, re.M)
+    decoded = round(int(progress[-1]) / 1e6, 3) if progress else None
+    complete = len(frames) == TARGET_SECONDS
+    if rc != 0:
+        error_class = media_error(rc, stderr, "decode_failed")
+    elif re.search(r"stream ends prematurely|Connection reset by peer|partial file", stderr, re.I):
+        error_class = "network_interrupted"
+    elif len(frames) < 2 or (require_full and not complete):
+        error_class = "insufficient_frames"
     else:
-        error_class = "decode_failed"
-
+        error_class = None
     rec = {
-        "ok": rc == 0 and len(frames) >= 2,
+        "ok": error_class is None,
         "seconds": duration,
         "frames": len(frames),
+        "target_met": complete,
         "decoded_seconds": decoded,
         "timed_out": rc is None,
         "error_class": error_class,
         "black_events": len(re.findall(r"black_start", stderr)),
         "freeze_events": len(re.findall(r"freeze_start", stderr)),
+        "frame_stats_available": bool(frames),
+        "loop_period_seconds": None,
     }
     volume = re.search(r"mean_volume:\s*(-?[\d.]+) dB", stderr)
     rec["mean_volume_db"] = float(volume.group(1)) if volume else None
@@ -421,7 +508,8 @@ def decode(url, frame_dir, slug):
             ]
             rec["loop_period_seconds"] = detect_repeated_loop(frames)
         except Exception:
-            rec["frame_stats_available"] = False
+            rec.update(frame_stats_available=False, ok=False, frame_luma=[], frame_diff_mean=[],
+                       error_class=error_class or "frame_stats_error")
     return rec
 
 
@@ -467,7 +555,7 @@ def liveness(channel, ocr, tested_at_iso, manifest_pdt=None, loop_period_seconds
             elif age > 3600:
                 score -= 3
                 reasons.append("manifest_pdt_stale")
-        except ValueError:
+        except (ValueError, TypeError, OverflowError):
             reasons.append("manifest_pdt_invalid")
 
     if loop_period_seconds:
@@ -486,19 +574,28 @@ def liveness(channel, ocr, tested_at_iso, manifest_pdt=None, loop_period_seconds
 LOGO_TOKENS = {
     # Phoenix's generic bird/logo mark is shared by multiple feeds. Require
     # a channel-specific text mark; a generic "凤凰" hit is not enough.
-    "凤凰香港台": ["凤凰香港", "PHOENIX HONG KONG"],
-    "凤凰资讯台": ["凤凰资讯", "PHOENIX INFO"],
-    "凤凰中文台": ["凤凰中文", "PHOENIX CHINESE"],
-    "CCTV-1": ["CCTV"],
+    "凤凰香港台": ["鳳凰香港", "凤凰香港", "PHOENIX HONG KONG"],
+    "凤凰资讯台": ["鳳凰資訊", "凤凰资讯", "PHOENIX INFO"],
+    "凤凰中文台": ["鳳凰中文", "凤凰中文", "PHOENIX CHINESE"],
+    **{f"CCTV-{n}": [f"CCTV-{n}", f"CCTV{n}", f"CCTV {n}"] for n in range(1, 16)},
     "TVBS新闻台": ["TVBS"],
-    "东森新闻台": ["东森", "EBC"],
+    "东森新闻台": ["东森新闻", "東森新聞", "EBC NEWS"],
+    "东森财经新闻台": ["东森财经", "東森財經"],
+    "东森综合台": ["东森综合", "東森綜合"],
     "BBC News": ["BBC"],
     "CNN International": ["CNN"],
     "Sky News": ["SKY NEWS"],
     "NHK World Japan": ["NHK WORLD", "NHK"],
     "彭博 Bloomberg TV": ["BLOOMBERG"],
     "France 24 English": ["FRANCE 24"],
-    "CNBC 印尼版": ["CNBC"],
+    "CNBC 印尼版": ["CNBC INDONESIA"],
+    "CNBC 欧洲版": ["CNBC EUROPE"],
+    "CNBC 亚洲版": ["CNBC ASIA"],
+    "半岛电视台 Al Jazeera": ["AL JAZEERA", "الجزيرة"],
+    "CNA 新加坡亚洲新闻台": ["CNA", "CHANNEL NEWSASIA"],
+    "Yahoo Finance": ["YAHOO FINANCE", "YAHOO! FINANCE"],
+    "Cheddar News": ["CHEDDAR"],
+    "Fox Business": ["FOX BUSINESS"],
     "第一财经": ["第一财经", "YICAI"],
 }
 OTHER_TOKENS = [
@@ -556,10 +653,45 @@ def check_identity(channel, ocr):
     expected_tokens = LOGO_TOKENS.get(channel, [])
     if not expected_tokens:
         return "unknown"
-    if any(token.lower() in text for token in expected_tokens):
-        return "match"
-    other_tokens = [token for token in OTHER_TOKENS if token.lower() in text]
-    return "mismatch" if other_tokens else "unknown"
+    # Shared brands are insufficient to identify the numbered/regional feed.
+    if channel.startswith("CCTV-"):
+        numbers = re.findall(r"(?<![a-z])cctv[ -]*(1[0-5]|[1-9])(?![0-9+])", text)
+        if channel.split("-")[1] in numbers:
+            return "match"
+        if numbers:
+            return "mismatch"
+    else:
+        for token in expected_tokens:
+            pattern = re.escape(token.lower()).replace(r"\ ", r"\s*")
+            if token.isascii():
+                pattern = r"(?<![a-z])" + pattern + r"(?![a-z])"
+            if re.search(pattern, text):
+                return "match"
+    if ((channel.startswith("CCTV-") and "cctv" in text) or
+            (channel.startswith("CNBC") and "cnbc" in text) or
+            (channel.startswith("东森") and "ebc" in text)):
+        return "unknown"
+    return "mismatch" if any(t.lower() in text for t in OTHER_TOKENS) else "unknown"
+
+
+def inspect_frames(channel, frames, tested_at, manifest_pdt, loop):
+    if not frames:
+        return ("unknown", {"available": False, "checked": 0, "matches": 0, "mismatches": 0},
+                {"verdict": "inconclusive", "score": 0, "reasons": ["no_frames"]})
+    # Avoid promoting an incidental name in a single news caption.
+    indices = sorted({len(frames) // 6, len(frames) // 2, len(frames) * 5 // 6})
+    samples = [ocr_frame(frames[i]) for i in indices]
+    identities = [check_identity(channel, ocr) for ocr in samples]
+    hits, conflicts = identities.count("match"), identities.count("mismatch")
+    identity = "unknown"
+    if hits >= 2 and not conflicts:
+        identity = "match"
+    elif conflicts >= 2 and not hits:
+        identity = "mismatch"
+    evidence = {"available": all(o.get("available") for o in samples),
+                "checked": len(samples), "matches": hits, "mismatches": conflicts}
+    live = liveness(channel, samples[len(samples) // 2], tested_at, manifest_pdt, loop)
+    return identity, evidence, live
 
 
 def verdict(rec):
@@ -568,12 +700,17 @@ def verdict(rec):
     l2 = rec.get("L2_probe", {})
     l3 = rec.get("L3_decode", {})
 
+    # Partial windows retain all identity and freshness flags. Do not let
+    # incidental OCR from an incomplete sample mask an incomplete decode.
+    if l2.get("ok") and (l3.get("timed_out") or l3.get("error_class") == "insufficient_frames"):
+        return "decode_incomplete", 0.4, "decode_did_not_complete"
+
     if rec.get("L5_channel_identity") == "mismatch":
         return "content_mismatch", 0.8, "other_channel_identity_positive"
     if rec.get("L5_liveness", {}).get("verdict") == "loop_or_old_suspect":
         return "loop_or_old_suspect", 0.7, "old_date_or_repeated_visual_cycle"
 
-    if l3.get("ok"):
+    if l3.get("ok") and not l3.get("timed_out") and l3.get("target_met", True):
         luma = l3.get("frame_luma", [])
         if l3.get("black_events", 0) > 0 and luma and max(luma) < 8:
             return "unknown", 0.6, "black_screen"
@@ -582,63 +719,52 @@ def verdict(rec):
             tail = diffs[max(0, len(diffs) // 2):]
             if tail and max(tail) < 0.5:
                 return "unknown", 0.6, "frozen_video"
-        if rec.get("L5_channel_identity") == "unknown":
+        if rec.get("L5_channel_identity") != "match":
             return "unknown", 0.5, "channel_identity_unconfirmed"
         return "ok", 0.9, "decoded_and_channel_identity_matched"
 
     cls = l1.get("class", "")
-    if cls == "http_403":
-        return "geo_or_egress", 0.5, "http_403_not_proof_of_dead_line"
+    if l1.get("proxy_error"):
+        return "unknown", 0.3, "proxy_rejected_or_unreachable"
+    if cls in ("http_403", "http_451") or any(
+        stage.get("error_class") in ("http_403", "http_451") for stage in (l2, l3)
+    ):
+        return "geo_or_egress", 0.5, "http_access_denied_not_proof_of_dead_line"
     if cls == "port_not_allowed":
         return "unknown", 0.3, "port_not_in_egress_allowlist"
+    if "unsupported_codec" in (l2.get("error_class"), l3.get("error_class")):
+        return "compat", 0.5, "validator_decoder_unavailable"
     if l2.get("ok"):
-        if l3.get("error_class") == "unsupported_codec":
-            return "compat", 0.5, "validator_decoder_unavailable"
         if l3.get("frames", 0) >= 1 or l3.get("timed_out"):
             return "decode_incomplete", 0.4, "decode_did_not_complete"
         return "decode_incomplete", 0.3, "decode_failed_after_probe"
     return "unknown", 0.3, "insufficient_evidence"
 
 
-def validate_one(sample, registry, frame_dir, egress):
-    channel = next(c for c in registry if c["channel"] == sample["channel"])
-    line = next(item for item in channel["lines"] if item["rank"] == sample["rank"])
-    slug = hashlib.sha256(f"{sample['channel']}-{sample['rank']}".encode()).hexdigest()[:8]
+def validate_one(sample, line):
+    """No raw URL, OCR output, frame, HTTP header or process log in the record."""
+    url = line["url"]
+    tested = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    started = time.monotonic()
+    try:
+        pre = preflight(url)
+    except (ValueError, UnicodeError):
+        pre = {"ok": False, "class": "invalid_target"}
+    pre["seconds"] = round(time.monotonic() - started, 2)
+    pdt = pre.pop("program_date_time", None)
     record = {
-        "channel": sample["channel"],
-        "tvg_id": channel["tvg_id"],
-        "rank": sample["rank"],
-        "why_sampled": sample.get("why", ""),
-        "host": line["host"],
-        "format": line["format"],
-        "scheme": line["scheme"],
-        "url": line["url"],
-        "egress": egress,
-        "tested_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "tested_at": tested, "L1_preflight": pre,
+        "L2_probe": {}, "L3_decode": {},
     }
-    record["L1_preflight"] = preflight(line["url"])
-    if record["L1_preflight"].get("ok"):
-        record["L2_probe"] = probe(line["url"])
-        if record["L2_probe"].get("ok"):
-            record["L3_decode"] = decode(line["url"], frame_dir, slug)
-            frames = sorted(
-                pathlib.Path(frame_dir).glob(f"{slug}_*.jpg"),
-                key=lambda path: int(re.search(r"_(\d+)\.jpg$", path.name).group(1)),
-            )
-            if frames:
-                ocr = ocr_frame(frames[len(frames) // 2])
-                record["L5_channel_identity"] = check_identity(sample["channel"], ocr)
-                loop_period = record["L3_decode"].get("loop_period_seconds")
-                record["L5_liveness"] = liveness(
-                    sample["channel"], ocr, record["tested_at"],
-                    record["L1_preflight"].get("program_date_time"),
-                    loop_period_seconds=loop_period,
-                )
-            else:
-                record["L5_channel_identity"] = "unknown"
-                record["L5_liveness"] = {"verdict": "inconclusive", "score": 0, "reasons": ["no_frames"]}
+    frames = []
+    if pre["ok"]:
+        record["L2_probe"] = probe(url)
+        if record["L2_probe"]["ok"]:
+            record["L3_decode"] = decode(url, images=frames, require_full=True)
+    identity, evidence, live = inspect_frames(
+        sample["channel"], frames, tested, pdt, record["L3_decode"].get("loop_period_seconds"))
+    record.update(L5_channel_identity=identity, identity_evidence=evidence, L5_liveness=live)
     record["verdict"], record["confidence"], record["verdict_reason"] = verdict(record)
-    record["elimination_grounds"] = False
     return record
 
 
@@ -670,44 +796,24 @@ def sanitize_record(record):
 
 
 def _validate_isolated(proxy_url):
+    from quality_records import load_inputs, make_record, publish
     parser = argparse.ArgumentParser()
-    parser.add_argument("--registry", required=True)
-    parser.add_argument("--samples", required=True)
     parser.add_argument("--out", required=True)
-    parser.add_argument("--egress", default="github-actions-runner")
-    parser.add_argument("--max-parallel", type=int, default=3)
+    parser.add_argument("--batch", required=True, type=int)
     args = parser.parse_args()
-
-    with open(args.registry, encoding="utf-8") as file:
-        registry = json.load(file)
-    with open(args.samples, encoding="utf-8") as file:
-        samples = json.load(file)["samples"]
-    if len(samples) != 11:
-        raise SystemExit("sample_count_must_equal_11")
-
-    out_dir = pathlib.Path(args.out)
-    frame_dir = out_dir / "frames"
-    frame_dir.mkdir(parents=True, exist_ok=True)
-
+    selection = load_inputs(args.batch)
     global PROXY_URL
     PROXY_URL = proxy_url
     require_proxy()
     _tls_policy()
-    with concurrent.futures.ThreadPoolExecutor(
-        max_workers=max(1, min(args.max_parallel, 4))
-    ) as executor:
-        results = list(executor.map(
-            lambda sample: validate_one(sample, registry, frame_dir, args.egress),
-            samples,
-        ))
 
-    safe_results = [sanitize_record(record) for record in results]
-    (out_dir / "quality_records.json").write_text(
-        json.dumps(safe_results, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    for record in safe_results:
-        print(record["channel"], record["rank"], record["verdict"], record["confidence"])
-    print("saved quality_records.json")
+    def inspect(item):
+        sample, line = item
+        return make_record(sample, line, validate_one(sample, line))
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(inspect, selection))
+    publish(args.out, args.batch, results)
 
 
 def _drawtext(text, fontsize, y):
@@ -781,13 +887,8 @@ def selftest(out_dir):
     for name in ("normal", "black", "freeze", "wrong_channel", "old_loop"):
         video = out / f"selftest_{name}.mp4"
         _generate_selftest_video(name, video)
-        frame_dir = out / f"frames_{name}"
-        frame_dir.mkdir(exist_ok=True)
-        decoded = decode(str(video), frame_dir, name)
-        frames = sorted(
-            frame_dir.glob(f"{name}_*.jpg"),
-            key=lambda path: int(re.search(r"_(\d+)\.jpg$", path.name).group(1)),
-        )
+        frames = []
+        decoded = decode(str(video), images=frames)
         if not decoded.get("ok"):
             raise RuntimeError(f"selftest_decode_failed:{name}")
 

@@ -136,13 +136,23 @@ class _Handler(socketserver.StreamRequestHandler):
                 self._forward(parsed, method, headers)
             else:
                 self._deny(405)
-        except Exception:
+        except Exception as exc:
             try:
-                self._deny(403)
+                reason = "proxy_error"
+                if isinstance(exc, ValueError) and str(exc) in {
+                    "non_public_ip", "invalid_host", "dns_empty", "dns_fail",
+                    "invalid_dns_answer", "port_not_allowed",
+                }:
+                    reason = str(exc)
+                elif isinstance(exc, TimeoutError):
+                    reason = "network_timeout"
+                elif isinstance(exc, OSError):
+                    reason = "connection_failed"
+                self._deny(403, reason)
             except Exception:
                 pass
 
-    def _deny(self, code: int):
+    def _deny(self, code: int, category="proxy_error"):
         reason = {
             400: "Bad Request",
             403: "Forbidden",
@@ -151,7 +161,7 @@ class _Handler(socketserver.StreamRequestHandler):
         }.get(code, "Forbidden")
         try:
             self.wfile.write(
-                f"HTTP/1.1 {code} {reason}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encode()
+                f"HTTP/1.1 {code} {reason}\r\nX-Global3u-Error: {category}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".encode()
             )
             self.wfile.flush()
         except OSError:
