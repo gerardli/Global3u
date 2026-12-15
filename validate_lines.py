@@ -282,6 +282,40 @@ def _tls_policy():
     return variable, str(lib)
 
 
+def _capture_window(cmd, env, timeout):
+    """Quit gracefully at a full MJPEG window, not on elapsed wall time.
+
+    FFmpeg 6 can continue draining a live audio tail after its video encoder
+    has delivered all images. Its stdin is private, never the caller's tty.
+    """
+    with subprocess.Popen(cmd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as proc:
+        def images():
+            data = bytearray()
+            sent = False
+            while packet := proc.stdout.read1(65536):
+                data.extend(packet)
+                if not sent and data.count(b"\xff\xd9") >= TARGET_SECONDS:
+                    sent = True
+                    try:
+                        os.write(proc.stdin.fileno(), b"q")
+                    except BrokenPipeError:
+                        pass
+            return bytes(data)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            output = pool.submit(images)
+            errors = pool.submit(proc.stderr.read)
+            try:
+                proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                raise subprocess.TimeoutExpired(cmd, timeout, output=output.result(),
+                                                stderr=errors.result()) from None
+            return subprocess.CompletedProcess(cmd, proc.returncode, output.result(), errors.result())
+
+
 def run(cmd, timeout):
     """Run a child process with inherited proxy bypass variables removed."""
     t0 = time.time()
@@ -314,9 +348,10 @@ def run(cmd, timeout):
         })
     pipe_frames = "image2pipe" in cmd
     try:
-        process = subprocess.run(
-            cmd, capture_output=True, timeout=timeout, env=env
-        )
+        if pipe_frames:
+            process = _capture_window(cmd, env, timeout)
+        else:
+            process = subprocess.run(cmd, capture_output=True, timeout=timeout, env=env)
         stderr = process.stderr.decode("utf-8", "replace")
         if PROXY_URL and cmd[0] in ("ffmpeg", "ffprobe") and TLS_MARKER.decode() not in stderr:
             raise RuntimeError("gnutls_policy_not_loaded")
@@ -454,7 +489,7 @@ def decode(url, frame_dir=None, slug=None, *, images=None, require_full=False):
         require_proxy()
     whitelist = ["-protocol_whitelist", "http,https,httpproxy,tcp,tls,crypto"] if url.startswith("http") else []
     command = (
-        ["ffmpeg", "-nostdin", "-nostats", "-v", "info", "-progress", "pipe:2"] +
+        ["ffmpeg", "-stdin", "-nostats", "-v", "info", "-progress", "pipe:2"] +
         whitelist + _network_options(url) +
         # FFmpeg 6 can hold the final video frames in its frame-thread queue
         # until demux EOF, even after input trim when only audio continues.
@@ -462,12 +497,10 @@ def decode(url, frame_dir=None, slug=None, *, images=None, require_full=False):
          "-t", str(TARGET_SECONDS), "-filter_complex",
          "[0:v]split[q][v];[q]scale=320:-2,blackdetect=d=1:pix_th=0.10,"
          "freezedetect=n=-60dB:d=3,nullsink;"
-         # Sample at the start of each second. Nearest rounding needs the
-         # next half-second of input and can wait for EOF on a stalled video.
-         "[v]setpts=PTS-STARTPTS,fps=1:round=up,"
+         "[v]fps=1,"
          "scale=w=960:h=540:force_original_aspect_ratio=decrease:force_divisible_by=2[frames]",
          "-map", "[frames]", "-frames:v", str(TARGET_SECONDS),
-         "-c:v", "mjpeg", "-threads:v", "1", "-q:v", "3", "-f", "image2pipe", "pipe:1",
+         "-c:v", "mjpeg", "-threads:v", "1", "-q:v", "3", "-flush_packets", "1", "-f", "image2pipe", "pipe:1",
          "-map", "0:a?", "-t", str(TARGET_SECONDS), "-af", "volumedetect", "-f", "null", "-"]
     )
     rc, payload, stderr, duration = run(command, DECODE_TIMEOUT)
