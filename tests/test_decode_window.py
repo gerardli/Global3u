@@ -71,6 +71,20 @@ class TestWindow(unittest.TestCase):
         self.assertEqual(r["frames"], 3)
         self.assertEqual(r["error_class"], "insufficient_frames")
 
+    def test_missing_seconds_cannot_be_filled_with_duplicate_frames(self):
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+            "testsrc2=size=320x180:rate=10:duration=15",
+            "-vf", "select='not(between(t,4,5.99))'", "-fps_mode", "passthrough",
+            "-c:v", "libx264", "-preset", "ultrafast", "-f", "mpegts", "-y", str(self.path)
+        ], capture_output=True, timeout=30, check=True)
+        r = v.decode(str(self.path), require_full=True)
+        self.assertAlmostEqual(r["decoded_seconds"], 12, delta=0.25)
+        self.assertEqual(r["frames"], 10)
+        self.assertFalse(r["ok"])
+        self.assertFalse(r["target_met"])
+        self.assertEqual(r["error_class"], "insufficient_frames")
+
     def test_process_deadline_keeps_partial_evidence(self):
         r = self.sample(55, 55, timeout=5)
         self.assertTrue(r["timed_out"])
