@@ -1,12 +1,111 @@
-name: iptv-validate (BLOCKED)
-# Real-stream validation is intentionally disabled pending network isolation review.
-# No push or schedule trigger and no network, checkout, or validation commands.
+# Local proposal only. Do not install before explicit, one-run approval.
+# Replace .github/workflows/iptv-validate.yml on iptv-validate-stage3 only.
+name: Global3u approved 11 once
 on:
-  workflow_dispatch:
-permissions: {}
+  push:
+    branches: [iptv-validate-stage3]
+    paths: [.github/workflows/iptv-validate.yml]
+permissions:
+  contents: read
+concurrency:
+  group: global3u-fixed-eleven
+  cancel-in-progress: false
 jobs:
-  blocked:
-    if: ${{ false }}
+  fixed-eleven:
+    if: >-
+      github.repository == 'gerardli/Global3u' &&
+      github.actor == github.repository_owner &&
+      github.event.before == 'e15b98afd6cca3bd112653d9ba58a719cac55da3' &&
+      github.event.created == false &&
+      github.event.deleted == false &&
+      github.event.forced == false &&
+      github.event.commits[0].id == github.sha &&
+      github.event.head_commit.message == 'Approve Global3u fixed 11 once' &&
+      github.run_number == '4' &&
+      github.run_attempt == '1'
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
-      - run: echo "Real-stream validation is blocked."
+      - uses: actions/checkout@v4
+        with:
+          ref: e15b98afd6cca3bd112653d9ba58a719cac55da3
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /validate_lines.py
+            /isolated_runner.py
+            /tls_policy.c
+            /egress_proxy.py
+            /tests/*.py
+            /samples.json
+            /channel_registry.json
+      - name: Verify accepted source and input bytes
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = e15b98afd6cca3bd112653d9ba58a719cac55da3
+          sha256sum --check <<'SUMS'
+          69f20a44d757570256e0914cc2f087852fba3692bf6452a7dea0c9bfd196f0f5  samples.json
+          12422824c62862782232323f4a1fd63693e294c24fd9e64e81f199e89aa52651  channel_registry.json
+          SUMS
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare ephemeral tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg tesseract-ocr tesseract-ocr-chi-sim > /dev/null
+          python -m venv .venv
+          .venv/bin/python -m pip install --disable-pip-version-check --quiet numpy pillow
+      - name: Require offline and OS isolation tests on this runner
+        env:
+          IPTV_REQUIRE_REPO_SAMPLES: '1'
+          PYTHONWARNINGS: error::ResourceWarning
+        run: |
+          test -s tls_policy.c
+          test -s tests/network_client.py
+          test -s tests/test_isolated_network.py
+          .venv/bin/python -m unittest discover -s tests -v
+      - name: Run fixed sample once with unchanged port policy
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          .venv/bin/python validate_lines.py --registry channel_registry.json \
+            --samples samples.json --max-parallel 2 --out "$tmp"
+          .venv/bin/python - "$tmp" <<'PY'
+          import json, pathlib, sys
+          from validate_lines import VERDICT_STATUSES
+          read = lambda p: json.loads(pathlib.Path(p).read_text())
+          rows = read(pathlib.Path(sys.argv[1]) / "quality_records.json")
+          expected = read("samples.json")["samples"]
+          if len(rows) != 11 or len(expected) != 11:
+              raise SystemExit("unexpected_count")
+          result = []
+          for i, (row, sample) in enumerate(zip(rows, expected), 1):
+              if any(row[k] != sample[k] for k in ("channel", "rank")):
+                  raise SystemExit("unexpected_sample")
+              if row["verdict"] not in VERDICT_STATUSES or row["elimination_grounds"] is not False:
+                  raise SystemExit("unexpected_verdict")
+              pre = row["L1_preflight"]
+              blocked = pre.get("class") == "port_not_allowed"
+              if i == 4 and (not blocked or pre.get("ok") is not False or
+                             row["verdict"] != "unknown" or
+                             row.get("verdict_reason") != "port_not_in_egress_allowlist" or
+                             "L2_probe" in row or "L3_decode" in row):
+                  raise SystemExit("unexpected_port_policy")
+              result.append(dict(index=i, verdict=row["verdict"], port_blocked=blocked,
+                                 disposition="security_policy_rejected" if blocked else "evaluated",
+                                 reason="port_not_allowed" if blocked else None,
+                                 counts_as_line_failure=False if blocked else None,
+                                 elimination_grounds=False,
+                                 preflight=pre.get("ok") is True,
+                                 probe=row.get("L2_probe", {}).get("ok"),
+                                 decode=row.get("L3_decode", {}).get("ok")))
+          pathlib.Path("fixed11.json").write_text(json.dumps(result, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: global3u-fixed11
+          path: fixed11.json
+          retention-days: 1
+          if-no-files-found: error
