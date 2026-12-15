@@ -15,12 +15,12 @@ jobs:
       github.repository == 'gerardli/Global3u' &&
       github.actor == github.repository_owner &&
       github.ref == 'refs/heads/iptv-validate-stage3' &&
-      github.event.before == '57f8c84de3db3eff1409f89b78a909888ace0fba' &&
+      github.event.before == '466db4a014080a8a27d3aa3aa2d04d544579728f' &&
       github.event.created == false && github.event.deleted == false &&
       github.event.forced == false &&
       github.event.commits[0].id == github.sha &&
-      github.event.head_commit.message == 'Run approved fixed eleven acceptance once' &&
-      github.run_number == '5' && github.run_attempt == '1'
+      github.event.head_commit.message == 'Verify indexed artifact before the approved fixed eleven' &&
+      github.run_number == '6' && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -46,7 +46,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = 57f8c84de3db3eff1409f89b78a909888ace0fba
-          test "$GITHUB_RUN_NUMBER:$GITHUB_RUN_ATTEMPT" = '5:1'
+          test "$GITHUB_RUN_NUMBER:$GITHUB_RUN_ATTEMPT" = '6:1'
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg tesseract-ocr tesseract-ocr-chi-sim > /dev/null
           python -m venv .venv
@@ -69,14 +69,24 @@ jobs:
           q.publish("offline-proof", 0, [offline_row(*pair) for pair in q.load_inputs(0)])
           PY
       - uses: actions/upload-artifact@v4
+        id: synthetic
         with:
           name: synthetic-only-fixed11-retest
           path: offline-proof/
           if-no-files-found: error
           retention-days: 1
+      - name: Require the upload ID and allow the artifact index to settle
+        env:
+          ARCHIVE_ID: ${{ steps.synthetic.outputs.artifact-id }}
+        run: |
+          set -euo pipefail
+          [[ "$ARCHIVE_ID" =~ ^[1-9][0-9]+$ ]]
+          test ! -e check-proof
+          sleep 30
       - uses: actions/download-artifact@v4
         with:
-          name: synthetic-only-fixed11-retest
+          artifact-ids: ${{ steps.synthetic.outputs.artifact-id }}
+          merge-multiple: true
           path: check-proof
       - name: Verify synthetic artifact round trip before any real access
         run: |
@@ -90,12 +100,12 @@ jobs:
         if: success() && github.run_attempt == '1'
         run: |
           set -euo pipefail
-          test "$GITHUB_RUN_NUMBER:$GITHUB_RUN_ATTEMPT" = '5:1'
+          test "$GITHUB_RUN_NUMBER:$GITHUB_RUN_ATTEMPT" = '6:1'
           .venv/bin/python validate_lines.py --batch 0 --out result-0
           .venv/bin/python quality_records.py 0 result-0
       - uses: actions/upload-artifact@v4
         with:
-          name: global3u-quality-5-0
+          name: global3u-quality-6-0
           path: result-0/
           retention-days: 7
           if-no-files-found: error
