@@ -621,7 +621,7 @@ OTHER_TOKENS = [
 def ocr_frame(path):
     """OCR one locally upscaled/contrasted frame; raw text stays transient."""
     if not shutil.which("tesseract"):
-        return {"available": False}
+        return {"available": False, "error": "binary_missing"}
     import io
     from PIL import Image, ImageOps
 
@@ -640,14 +640,20 @@ def ocr_frame(path):
             "http_proxy", "https_proxy", "all_proxy", "no_proxy",
         ):
             env.pop(key, None)
+        # There are already two independent media workers. Avoid nesting
+        # several OpenMP workers in each concurrent Tesseract process.
+        env["OMP_THREAD_LIMIT"] = "1"
+        env["OMP_NUM_THREADS"] = "1"
         process = subprocess.run(
             ["tesseract", "stdin", "stdout", "-l", "chi_sim+eng", "--psm", "11"],
             input=buffer.getvalue(), capture_output=True, timeout=30, env=env,
         )
-    except Exception:
-        return {"available": False}
+    except subprocess.TimeoutExpired:
+        return {"available": False, "error": "timeout"}
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return {"available": False, "error": "ocr_io_error"}
     if process.returncode != 0:
-        return {"available": False}
+        return {"available": False, "error": "ocr_process_failed"}
     text = process.stdout.decode("utf-8", "replace").strip()
     dates = re.findall(r"\b((?:19|20)\d{2})\b", text)
     return {
@@ -688,11 +694,18 @@ def check_identity(channel, ocr):
 
 def inspect_frames(channel, frames, tested_at, manifest_pdt, loop):
     if not frames:
-        return ("unknown", {"available": False, "checked": 0, "matches": 0, "mismatches": 0},
+        return ("unknown", {"available": False, "checked": 0, "matches": 0, "mismatches": 0,
+                            "ocr_observations": []},
                 {"verdict": "inconclusive", "score": 0, "reasons": ["no_frames"]})
     # Avoid promoting an incidental name in a single news caption.
     indices = sorted({len(frames) // 6, len(frames) // 2, len(frames) * 5 // 6})
-    samples = [ocr_frame(frames[i]) for i in indices]
+    samples, observations = [], []
+    for i in indices:
+        start = time.monotonic()
+        sample = ocr_frame(frames[i])
+        samples.append(sample)
+        observations.append({"ms": round((time.monotonic() - start) * 1000),
+                             "status": "ok" if sample["available"] else sample["error"]})
     identities = [check_identity(channel, ocr) for ocr in samples]
     hits, conflicts = identities.count("match"), identities.count("mismatch")
     identity = "unknown"
@@ -700,7 +713,7 @@ def inspect_frames(channel, frames, tested_at, manifest_pdt, loop):
         identity = "match"
     elif conflicts >= 2 and not hits:
         identity = "mismatch"
-    evidence = {"available": all(o.get("available") for o in samples),
+    evidence = {"available": all(o.get("available") for o in samples), "ocr_observations": observations,
                 "checked": len(samples), "matches": hits, "mismatches": conflicts}
     live = liveness(channel, samples[len(samples) // 2], tested_at, manifest_pdt, loop)
     return identity, evidence, live
@@ -733,6 +746,8 @@ def verdict(rec):
                 return "unknown", 0.6, "frozen_video"
         if rec.get("L5_channel_identity") != "match":
             return "unknown", 0.5, "channel_identity_unconfirmed"
+        if rec.get("identity_evidence", {}).get("available") is False:
+            return "unknown", 0.4, "ocr_incomplete"
         return "ok", 0.9, "decoded_and_channel_identity_matched"
 
     cls = l1.get("class", "")
@@ -808,10 +823,10 @@ def sanitize_record(record):
 
 
 def _validate_isolated(proxy_url):
-    from quality_records import load_inputs, make_record, publish
+    from quality_records import load_inputs, make_record, parse_batch, publish
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True)
-    parser.add_argument("--batch", required=True, type=int)
+    parser.add_argument("--batch", required=True, type=parse_batch)
     args = parser.parse_args()
     selection = load_inputs(args.batch)
     global PROXY_URL

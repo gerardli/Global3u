@@ -114,6 +114,17 @@ class TestQuality(unittest.TestCase):
         self.assertEqual(row["verdict"], "ok")
         self.assertNotIn("mock-only", json.dumps(row))
         self.assertEqual(row["identity_evidence"]["matches"], 3)
+        partial = copy.deepcopy(row)
+        partial["identity_evidence"].update(matches=2, available=False)
+        event = partial["identity_evidence"]["ocr_observations"][2]
+        event["status"] = "timeout"
+        partial["verdict"], partial["confidence"], partial["verdict_reason"] = v.verdict(partial)
+        self.assertEqual(partial["verdict"], "unknown")
+        q.check_record(partial, sample)
+        self.assertIn("ocr_unavailable", q.detector_issues([partial]))
+        event["status"] = "untrusted"
+        with self.assertRaises(ValueError):
+            q.check_record(partial, sample)
         row["L2_probe"]["video"]["codec"] = "unexpected"
         with self.assertRaises(ValueError):
             q.check_record(row, sample)
