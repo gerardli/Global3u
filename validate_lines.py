@@ -456,7 +456,10 @@ def decode(url, frame_dir=None, slug=None, *, images=None, require_full=False):
     command = (
         ["ffmpeg", "-nostdin", "-nostats", "-v", "info", "-progress", "pipe:2"] +
         whitelist + _network_options(url) +
-        ["-t", str(TARGET_SECONDS), "-i", url, "-t", str(TARGET_SECONDS), "-filter_complex",
+        # FFmpeg 6 can hold the final video frames in its frame-thread queue
+        # until demux EOF, even after input trim when only audio continues.
+        ["-threads:v", "1", "-t", str(TARGET_SECONDS), "-i", url,
+         "-t", str(TARGET_SECONDS), "-filter_complex",
          "[0:v]split[q][v];[q]scale=320:-2,blackdetect=d=1:pix_th=0.10,"
          "freezedetect=n=-60dB:d=3,nullsink;"
          "[v]fps=1,scale=w=960:h=540:force_original_aspect_ratio=decrease:force_divisible_by=2[frames]",
