@@ -22,9 +22,9 @@ http://23.237.104.106:8080/USA_BLOOMBERG/index.m3u8
 #EXTINF:-1 tvg-name="NHK World Japan" group-title="国际新闻台",NHK World Japan
 https://masterpl.hls.nhkworld.jp/hls/w/live/smarttv.m3u8
 #EXTINF:-1 tvg-name="NHK World Japan 备用1" group-title="国际新闻台",NHK World Japan 备用1
-https://media-tyo.hls.nhkworld.jp/hls/wp/live/master.m3u8
-#EXTINF:-1 tvg-name="NHK World Japan 备用2" group-title="国际新闻台",NHK World Japan 备用2
 https://cdn.pishow.tv/ott/live/455/master.m3u8
+#EXTINF:-1 tvg-name="NHK World Japan 备用2" group-title="国际新闻台",NHK World Japan 备用2
+https://media-tyo.hls.nhkworld.jp/hls/wp/live/master.m3u8
 #EXTINF:-1 tvg-name="NHK World Japan 备用3" group-title="国际新闻台",NHK World Japan 备用3
 https://media-osa.hls.nhkworld.jp/hls/w/live/master.m3u8
 #EXTINF:-1 tvg-name="Sky News" group-title="国际新闻台",Sky News
