@@ -6,21 +6,23 @@ http://43.152.224.209/qctv.fengshows.cn/live/0701pin72.flv
 #EXTINF:-1 tvg-name="TVBS新闻台" group-title="台湾新闻台",TVBS新闻台
 http://38.64.72.148/hls/modn/list/4027/playlist.m3u8
 #EXTINF:-1 tvg-name="CCTV-1" group-title="CCTV",CCTV-1
-http://107.150.60.122/live/cctv1hd.m3u8
-#EXTINF:-1 tvg-name="CCTV-1 备用1" group-title="CCTV",CCTV-1 备用1
 http://74.91.26.218:82/live/cctv1hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-1 备用1" group-title="CCTV",CCTV-1 备用1
+http://107.150.60.122/live/cctv1hd.m3u8
 #EXTINF:-1 tvg-name="CCTV-7" group-title="CCTV",CCTV-7
 http://74.91.26.218:82/live/cctv7hd.m3u8
+#EXTINF:-1 tvg-name="CCTV-7 备用1" group-title="CCTV",CCTV-7 备用1
+http://192.151.150.154/live/cctv7hd.m3u8
 #EXTINF:-1 tvg-name="CCTV-13" group-title="CCTV",CCTV-13
 http://74.91.26.218:82/live/cctv13hd.m3u8
 #EXTINF:-1 tvg-name="CCTV-13 备用1" group-title="CCTV",CCTV-13 备用1
 http://107.150.60.122/live/cctv13hd.m3u8
 #EXTINF:-1 tvg-name="彭博 Bloomberg TV" group-title="国际新闻台",彭博 Bloomberg TV
-https://bloomberg.com/media-manifest/streams/eu.m3u8
-#EXTINF:-1 tvg-name="彭博 Bloomberg TV 备用1" group-title="国际新闻台",彭博 Bloomberg TV 备用1
-https://bloomberg.com/media-manifest/streams/asia.m3u8
-#EXTINF:-1 tvg-name="彭博 Bloomberg TV 备用2" group-title="国际新闻台",彭博 Bloomberg TV 备用2
 https://d8975dc3.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/U2Ftc3VuZy1nYl9CbG9vbWJlcmdUVlBsdXNfSExT/playlist.m3u8
+#EXTINF:-1 tvg-name="彭博 Bloomberg TV 备用1" group-title="国际新闻台",彭博 Bloomberg TV 备用1
+https://bloomberg.com/media-manifest/streams/eu.m3u8
+#EXTINF:-1 tvg-name="彭博 Bloomberg TV 备用2" group-title="国际新闻台",彭博 Bloomberg TV 备用2
+https://bloomberg.com/media-manifest/streams/asia.m3u8
 #EXTINF:-1 tvg-name="NHK World Japan" group-title="国际新闻台",NHK World Japan
 https://masterpl.hls.nhkworld.jp/hls/w/live/smarttv.m3u8
 #EXTINF:-1 tvg-name="NHK World Japan 备用1" group-title="国际新闻台",NHK World Japan 备用1
@@ -34,8 +36,8 @@ https://d39chvnxm26pgp.cloudfront.net/v1/master/72588bff830dec7b26d7cbbf5f3c2492
 #EXTINF:-1 tvg-name="CNBC UK" group-title="国际新闻台",CNBC UK
 https://amg01079-nbcuuk-amg01079c2-samsung-gb-1258.playouts.now.amagi.tv/playlist.m3u8
 #EXTINF:-1 tvg-name="CNA 新加坡亚洲新闻台" group-title="国际新闻台",CNA 新加坡亚洲新闻台
-https://mumt05.tangotv.in/87NeALx2CNA/index.m3u8
-#EXTINF:-1 tvg-name="CNA 新加坡亚洲新闻台 备用1" group-title="国际新闻台",CNA 新加坡亚洲新闻台 备用1
 https://d2e1asnsl7br7b.cloudfront.net/7782e205e72f43aeb4a48ec97f66ebbe/index.m3u8
+#EXTINF:-1 tvg-name="CNA 新加坡亚洲新闻台 备用1" group-title="国际新闻台",CNA 新加坡亚洲新闻台 备用1
+https://mumt05.tangotv.in/87NeALx2CNA/index.m3u8
 #EXTINF:-1 tvg-name="Yahoo Finance" group-title="财经资讯",Yahoo Finance
 https://d1ewctnvcwvvvu.cloudfront.net/playlist.m3u8
